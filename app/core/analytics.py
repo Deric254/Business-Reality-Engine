@@ -25,7 +25,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core import periods
+from app.core import gross_profit, periods
 from app.core.detection import money_formatter
 from app.core.forecasting import _least_squares
 from app.models.core import BusinessEvent as E
@@ -91,6 +91,7 @@ def _headline(db, tenant_id, per) -> dict:
     profit_p = None if prev_s is None else prev_s["amount"] - prev_e["amount"]
     m_c, m_p = margin(cur_s, cur_e), margin(prev_s, prev_e)
     return {
+        "gross_profit": gross_profit.headline(db, tenant_id, per),   # what the goods sold cost (app/core/gross_profit.py); "profit" below stays sales minus recorded spending
         "sales": _metric(cur_s["amount"], None if prev_s is None else prev_s["amount"]),
         "spending": _metric(cur_e["amount"], None if prev_e is None else prev_e["amount"]),
         "profit": _metric(profit_c, profit_p),

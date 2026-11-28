@@ -398,12 +398,16 @@ export interface ACustomer { name: string; amount: number; orders: number; share
 export interface AWeek { week_start: string; sales: number; spending: number }
 export interface AProjection { week_start: string; expected: number; low: number; high: number }
 export interface AInsight { tone: "good" | "warn" | "bad" | "info"; title: string; text: string }
+export interface AGrossWindow { sales: number; sales_with_cost: number; revenue: number; revenue_with_cost: number; cost: number; gross_profit: number; margin_pct: number | null; coverage_pct: number | null; available: boolean }
+export interface AGrossProduct { name: string; sales: number; units: number; revenue: number; cost: number; profit: number; margin_pct: number | null; unit_cost: number | null }
 export interface Analytics {
   period: PeriodInfo; days: number;
   headline: {
     sales: AMetric; spending: AMetric; profit: AMetric; average_sale: AMetric; transactions: AMetric; customers: AMetric;
     margin_pct: { current: number | null; previous: number | null; change_points: number | null };
     spending_ratio_pct: { current: number | null; previous: number | null };
+    /** What the goods sold cost, on the sales that carry a cost; `available` only when most sales do. Separate from `profit`, which is sales minus recorded spending. */
+    gross_profit: { available: boolean; coverage_pct: number | null; min_coverage_pct: number; current: AGrossWindow; previous: AGrossWindow | null; best: AGrossProduct[]; worst: AGrossProduct[] };
   };
   monthly: AMonth[];
   branches: ABranch[];

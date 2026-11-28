@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from sqlalchemy.orm import Session
 
+from app.core import profit_drivers
 from app.core.detection import _sum_metric
 from app.reasoning import web_search
 from app.reasoning.llm_providers import get_provider
@@ -171,6 +172,8 @@ def compute_profit_breakdown(
         })
     contributors.sort(key=lambda c: -abs(c["profit_impact"]))
 
+    drivers = profit_drivers.compute(db, tenant_id, per.start, per.end, per.prev_start, prev_end) if not per.all_time else None
+
     return {
         "period_days": period_days,
         "period": per.as_dict(),
@@ -185,6 +188,7 @@ def compute_profit_breakdown(
         },
         "contributors": contributors,
         "largest_contributor": contributors[0]["name"] if contributors else None,
+        "drivers": drivers,   # what is under sales and spending (app/core/profit_drivers.py); None when there is no earlier period to compare with
     }
 
 
@@ -202,6 +206,10 @@ def _deterministic_fallback(evidence: dict) -> str:
         text += " Over the same time: " + " and ".join(moves) + "."
     if evidence["largest_contributor"]:
         text += f" The biggest effect on your profit came from {evidence['largest_contributor'].lower()}."
+    if evidence.get("drivers"):
+        extra = profit_drivers.sentences(evidence["drivers"], _money, profit["change"])
+        if extra:
+            text += " " + " ".join(extra)
     return text
 
 

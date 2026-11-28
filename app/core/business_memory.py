@@ -17,8 +17,8 @@ from datetime import datetime, timedelta
 from typing import Optional
 from sqlalchemy.orm import Session
 
-from app.models.alerts import Alert, Case
-from app.core.detection import _sum_metric
+from app.models.alerts import Alert, AlertState, Case
+from app.core.detection import _sum_metric, bad_direction, money_formatter
 from app.core.clock import utcnow
 
 logger = logging.getLogger("business_reality_engine")
@@ -61,6 +61,101 @@ def create_case_from_alert(
     return case
 
 
+FINDING_PREFIX = "insight:"        # the dedupe key every finding alert carries (app/core/insights.py)
+STAYED_ABOUT = 0.10                # the amount at stake moved less than this: about the same
+
+
+def _is_finding_case(case: Case) -> bool:
+    """A case opened from a finding (dead stock, margin squeeze, expiry exposure, ...) rather than from a deviation in one metric."""
+    return str((case.evidence or {}).get("dedup_key", "")).startswith(FINDING_PREFIX)
+
+
+def _measure_finding_case(db: Session, tenant_id: str, case: Case, period_days: int, now: datetime) -> dict:
+    """What a finding said was at stake when the owner decided, against what it says now. Both are the finding's own estimate (its
+    cost, with the basis it is measured on), so the two are in the same terms; neither is money confirmed saved. A finding that has
+    stopped showing is reported as cleared, and what changed is reported, not what caused it."""
+    ev = case.evidence or {}
+    then = (ev.get("cost") or {}).get("amount")
+    basis = (ev.get("cost") or {}).get("basis") or "the finding's own estimate"
+    alert = db.query(Alert).filter(Alert.id == case.alert_id, Alert.tenant_id == tenant_id).first() if case.alert_id else None
+    fmt = money_formatter(db, tenant_id)
+    caveat = ("This is the finding's own estimate of what is at stake, not money confirmed saved, and other things may also have changed "
+              "in this window, so it does not confirm the action caused the change.")
+    now_amount = ((alert.evidence or {}).get("cost") or {}).get("amount") if alert else None
+    if then is None or alert is None:
+        text, confidence = ("This finding carried no money estimate, or its alert is no longer there, so there is nothing to compare "
+                            "what was at stake with."), "uncertain"
+    elif alert.state in (AlertState.dismissed, AlertState.false_positive):
+        text, confidence = ("The finding was dismissed, so no outcome is measured: whether the problem went away cannot be told from "
+                            "a finding that is no longer being watched."), "uncertain"
+    elif alert.state == AlertState.resolved:
+        when = f" on {alert.resolved_at.date().isoformat()}" if alert.resolved_at else ""
+        text = (f"The finding no longer shows in your records (it cleared{when}). When you decided, about {fmt(then)} was at stake "
+                f"({basis}). {caveat}")
+        confidence = "medium"
+    elif now_amount is None:
+        text, confidence = ("The finding still shows, but it no longer carries a money estimate, so what is at stake now cannot be "
+                            "compared with when you decided."), "uncertain"
+    else:
+        change = (now_amount - then) / then if then else None
+        if change is None:
+            verdict, confidence = "changed from nothing", "uncertain"
+        elif change < -STAYED_ABOUT:
+            verdict, confidence = f"fell {abs(change)*100:.1f}%", "medium"
+        elif change > STAYED_ABOUT:
+            verdict, confidence = f"rose {abs(change)*100:.1f}%", "low"
+        else:
+            verdict, confidence = "stayed about the same", "uncertain"
+        text = (f"The finding still shows. About {fmt(then)} was at stake when you decided and about {fmt(now_amount)} is now: it "
+                f"{verdict} ({basis}). {caveat}")
+    case.actual_outcome = text
+    case.attribution_confidence = confidence
+    case.outcome_measured_at = now
+    db.commit()
+    db.refresh(case)
+    return {"status": "measured", "actual_outcome": text, "attribution_confidence": confidence,
+            "at_stake_when_decided": then, "at_stake_now": now_amount, "pct_change": None}
+
+
+PROFIT_MARGIN = "profit.margin"      # what the margin-compression alerts record as their metric (app/core/detectors_dimension.py)
+MARGIN_POINTS = 0.03                 # a margin that moved this much (3 points) counts as moved, the way 10% does for the other metrics
+
+
+def _measure_margin(db: Session, tenant_id: str, case: Case, period_days: int, b0: datetime, b1: datetime,
+                    a0: datetime, a1: datetime, now: datetime) -> dict:
+    """The outcome of a margin case: sales less spending, as a share of sales, before against after, for the branch the
+    alert was about or for the whole business. A margin is not a sum of events, so it cannot go through _sum_metric alone."""
+    place = (case.evidence or {}).get("branch")
+
+    def margin(start: datetime, end: datetime) -> Optional[float]:
+        sold = _sum_metric(db, tenant_id, "sale", "amount", start, end, place)
+        spent = _sum_metric(db, tenant_id, "expense", "amount", start, end, place)
+        return (sold - spent) / sold if sold > 0 else None
+
+    before, after = margin(b0, b1), margin(a0, a1)
+    scope = f"the {place} branch's" if place else "the business's"
+    if before is None or after is None:
+        text = (f"The margin of {scope} sales could not be compared: there were no sales in the "
+                f"{'earlier' if before is None else 'later'} {period_days} days.")
+        confidence, pct_change = "uncertain", None
+    else:
+        moved = after - before
+        verdict = "improved" if moved > 0 else ("declined further" if moved < 0 else "stayed flat")
+        text = (f"Profit margin of {scope} sales {verdict} by {abs(moved)*100:.1f} points "
+                f"({before*100:.1f}% -> {after*100:.1f}%) in the {period_days} days following the case. "
+                f"Other factors may also have changed in this window, so this does not confirm the "
+                f"intervention caused the change — only that the metric moved.")
+        confidence = "medium" if moved > MARGIN_POINTS else ("low" if moved < -MARGIN_POINTS else "uncertain")
+        pct_change = round(moved * 100, 1)
+    case.actual_outcome = text
+    case.attribution_confidence = confidence
+    case.outcome_measured_at = now
+    db.commit()
+    db.refresh(case)
+    return {"status": "measured", "actual_outcome": text, "attribution_confidence": confidence,
+            "before_value": before, "after_value": after, "pct_change": pct_change}
+
+
 def measure_case_outcome(db: Session, tenant_id: str, case_id: str, now: Optional[datetime] = None) -> dict:
     """
     Section 38: before vs. after on the same metric, over the case's own
@@ -74,10 +169,11 @@ def measure_case_outcome(db: Session, tenant_id: str, case_id: str, now: Optiona
         raise ValueError("Case not found for this tenant")
 
     period_days = int(case.measurement_period_days or 7)
+    finding = _is_finding_case(case)
     metric = (case.evidence or {}).get("metric")  # "entity.field", e.g. "sale.amount"
-    if not metric or "." not in metric:
+    if not finding and (not metric or "." not in metric):
         raise ValueError("Case evidence has no resolvable metric — cannot measure outcome")
-    entity, field = metric.split(".", 1)
+    entity, field = metric.split(".", 1) if metric and "." in metric else ("", "")
 
     elapsed_days = (now - case.detected_at).days
     if elapsed_days < period_days:
@@ -87,10 +183,16 @@ def measure_case_outcome(db: Session, tenant_id: str, case_id: str, now: Optiona
                        f"({elapsed_days} of {period_days} days since the case was opened).",
         }
 
+    if finding:
+        return _measure_finding_case(db, tenant_id, case, period_days, now)
+
     before_end = case.detected_at
     before_start = before_end - timedelta(days=period_days)
     after_start = case.detected_at
     after_end = case.detected_at + timedelta(days=period_days)
+
+    if metric == PROFIT_MARGIN:
+        return _measure_margin(db, tenant_id, case, period_days, before_start, before_end, after_start, after_end, now)
 
     before_value = _sum_metric(db, tenant_id, entity, field, before_start, before_end)
     after_value = _sum_metric(db, tenant_id, entity, field, after_start, after_end)
@@ -104,7 +206,12 @@ def measure_case_outcome(db: Session, tenant_id: str, case_id: str, now: Optiona
                        f"percentage change is not meaningful)."
         confidence = "uncertain"
     else:
-        direction = "improved" if pct_change > 0 else ("declined further" if pct_change < 0 else "stayed flat")
+        # Which way is good depends on the metric: a rise in sales is welcome, a rise in spending is not. The
+        # business's own monitored-metric setting decides, as it does for the alerts themselves.
+        bad = bad_direction(db, tenant_id, entity, field)
+        toward_good = pct_change if bad == "drop" else -pct_change
+        worse = "declined further" if bad == "drop" else "got worse"
+        direction = "improved" if toward_good > 0 else (worse if toward_good < 0 else "stayed flat")
         change_phrase = f"by {abs(pct_change)*100:.1f}%" if pct_change != 0 else "(no meaningful change)"
         outcome_text = (
             f"{entity.capitalize()} {field} {direction} {change_phrase} "
@@ -114,9 +221,9 @@ def measure_case_outcome(db: Session, tenant_id: str, case_id: str, now: Optiona
         )
         # Capped at "medium" deliberately — see module docstring. A single
         # before/after with no control group cannot support "high".
-        if pct_change > 0.10:
+        if toward_good > 0.10:
             confidence = "medium"
-        elif pct_change < -0.10:
+        elif toward_good < -0.10:
             confidence = "low"
         else:
             confidence = "uncertain"
@@ -178,7 +285,7 @@ def measure_due_cases(db: Session, tenant_id: str, now: Optional[datetime] = Non
     done = 0
     for c in due:
         metric = (c.evidence or {}).get("metric")
-        if not metric or "." not in metric:
+        if not _is_finding_case(c) and (not metric or "." not in metric):
             continue
         if now - c.detected_at < timedelta(days=int(c.measurement_period_days or 7)):
             continue

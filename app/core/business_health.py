@@ -9,7 +9,7 @@ from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
 from app.core.coverage import compute_and_upsert_coverage
-from app.core.detection import ACTIVE_STATES, _sum_metric
+from app.core.detection import ACTIVE_STATES, _sum_metric, default_direction
 from app.models.alerts import Alert, AlertSeverity
 from app.models.config import MonitoredMetric
 from app.models.core import BusinessEvent, Connector
@@ -84,7 +84,7 @@ def discover(db: Session, tenant_id: str, now: Optional[datetime] = None) -> dic
             period = 7 if per_week >= 20 else 30
             enough = span_days >= period * 5
             suggestions.append({
-                "entity": ent, "field": field, "period_days": period, "direction": "rise" if ent == "expense" else "drop",
+                "entity": ent, "field": field, "period_days": period, "direction": default_direction(ent),
                 "already_monitored": (ent, field) in monitored, "enough_history": enough,
                 "reason": (f"{have} {ent} records with {field}, about {per_week:.0f} per week" +
                            ("" if enough else f"; only {span_days} days of history so far (need ~{period * 5})"))})

@@ -24,6 +24,9 @@ from sqlalchemy.orm import Session
 from app.core.clock import utcnow
 from app.reasoning import web_search
 from app.core import coverage as coverage_mod
+from app.core.expiry import expiry_exposure
+from app.core.gross_profit import below_cost_sales, margin_squeeze, product_cost_rise
+from app.core.supplier_prices import supplier_price_rise
 from app.core.detection import _find_open_alert, close_if_cleared, data_start, money_formatter
 from app.models.alerts import Alert, AlertSeverity, AlertState
 from app.models.core import BusinessEvent as E
@@ -230,7 +233,7 @@ def growing_products(db: Session, tenant_id: str, now: datetime) -> Optional[dic
                                                                                       "Ask what the buyers of these also buy and stock that too."], "rows": rows}
 
 
-FINDERS = (dead_stock, stock_out_risk, overdue_credit)
+FINDERS = (dead_stock, stock_out_risk, overdue_credit, margin_squeeze, product_cost_rise, below_cost_sales, expiry_exposure, supplier_price_rise)   # the last three read the cost each sale carries (app/core/gross_profit.py) and stay silent without it
 STRENGTHS = (sales_growth, growing_products)
 
 

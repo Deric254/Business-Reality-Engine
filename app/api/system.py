@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.detection import default_direction
 from zoneinfo import available_timezones
 from fastapi import HTTPException
 from pydantic import EmailStr, Field
@@ -86,7 +87,7 @@ def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends
     db.flush()
     for entity in ("sale", "expense"):
         db.add(MonitoredMetric(tenant_id=tenant.id, entity=entity, field="amount",
-                               direction="rise" if entity == "expense" else "drop"))
+                               direction=default_direction(entity)))
     if payload.owner_email:
         db.add(User(tenant_id=tenant.id, email=payload.owner_email, password_hash=hash_password(payload.owner_password), role="owner"))
     db.commit()

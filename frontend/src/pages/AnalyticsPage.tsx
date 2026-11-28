@@ -4,7 +4,7 @@ import { api, businessApi, goalsApi, tenantApi, type AInsight, type Alert, type 
 import { Shell } from "../components/Shell";
 import { AlertRow } from "../components/AlertRow";
 import { Empty, Notice, Skeleton, btnCls, money, primaryCls } from "../components/ui";
-import { CalendarHeatmap, ChartCard, Change, ForecastChart, HRow, Legend, MarginChart, MonthlyChart, Spark, WeekdayChart } from "../components/charts";
+import { CalendarHeatmap, ChartCard, Change, DataTable, ForecastChart, HRow, Legend, MarginChart, MonthlyChart, Spark, WeekdayChart } from "../components/charts";
 import { C, dayLong, dayShort, fmtFull } from "../lib/chartKit";
 import { useOnLiveChange } from "../lib/liveContext";
 import { csvOf } from "../lib/analyticsCsv";
@@ -175,6 +175,16 @@ function Body({ tenant }: { tenant: Tenant }) {
               spark={a.monthly.map((x) => x.margin_pct ?? 0)} sparkColor={C.profit}
               sub={days === 1 ? sofar : a.headline.margin_pct.change_points == null ? <span className="text-ink-muted">Kept from each sale after spending</span>
                 : <span className="kpi-figure" style={{ color: a.headline.margin_pct.change_points >= 0 ? C.good : C.bad }}>{a.headline.margin_pct.change_points >= 0 ? "▲" : "▼"} {Math.abs(a.headline.margin_pct.change_points).toFixed(1)} points <span className="text-ink-muted font-normal">{before(days)}</span></span>} />
+            {a.headline.gross_profit.available && (() => {
+              const gp = a.headline.gross_profit;
+              const prev = gp.previous?.gross_profit;
+              const pct = prev ? ((gp.current.gross_profit - prev) / Math.abs(prev)) * 100 : null;
+              return (
+                <Tile label={`Gross profit, ${periodLabel(days).toLowerCase()}`} value={m(gp.current.gross_profit)}
+                  sub={days === 1 ? sofar : <>{gp.previous ? <><Change pct={pct} goodWhen="up" /> <span className="text-ink-muted">{before(days) || "all your records"}</span></> : <span className="text-ink-muted">After the cost of what was sold</span>}
+                    {gp.coverage_pct != null && gp.coverage_pct < 100 && <span className="text-ink-muted"> · cost on record for {gp.coverage_pct.toFixed(0)}% of sales</span>}</>} />
+              );
+            })()}
             <Tile label="Average sale" value={m(a.headline.average_sale.current)}
               sub={days === 1 ? sofar : <><Change pct={a.headline.average_sale.change_pct} goodWhen="up" /> <span className="text-ink-muted">{a.headline.transactions.current.toLocaleString("en-US")} sales{days ? before(days) : ""}</span></>} />
             <Tile label="Customers who bought" value={a.headline.customers.current.toLocaleString("en-US")}
@@ -218,6 +228,13 @@ function Body({ tenant }: { tenant: Tenant }) {
               {a.forecast.r_squared != null && <p className="text-xs text-ink-faint mt-2">How well a straight line fits: {(a.forecast.r_squared * 100).toFixed(0)}%. Weekly sales vary about {a.forecast.weekly_noise_pct?.toFixed(0)}% around their average.</p>}
             </ChartCard>
           </div>
+
+          {a.headline.gross_profit.available && (a.headline.gross_profit.best.length > 0 || a.headline.gross_profit.worst.length > 0) && (
+            <ChartCard title="Which products earn and lose money" sub="Gross profit by product: what it sold for, less what the goods cost. Only sales that carry a cost are counted, and a loss is shown below the products that earn.">
+              <DataTable head={["Product", "Sold", "Cost", "Gross profit", "Margin"]} numeric={[1, 2, 3, 4]}
+                rows={[...a.headline.gross_profit.best, ...a.headline.gross_profit.worst].map((p) => [p.name, p.revenue, p.cost, p.profit, p.margin_pct == null ? "—" : `${p.margin_pct.toFixed(1)}%`])} />
+            </ChartCard>
+          )}
 
           {/* Branches */}
           {a.branches.length > 0 && (

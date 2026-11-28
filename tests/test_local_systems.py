@@ -159,6 +159,111 @@ def test_pharmacy_stock_and_supplier_balances_match_what_the_app_shows(client, t
         db.close()
 
 
+def pharmacy_cost_db(tmp):
+    """Three sales shaped to exercise every rule the app's profit report applies to cost (all in cents). S1: 4 units at 25.00 costing 10.00,
+    one refunded as damaged (not put back: its cost stays). S2: 2 units at 50.00 costing 30.00, one refunded and put back on the shelf (its cost
+    comes back out). S3: two products with a 5.00 discount. Checked against the app's own profit report on a database built by its migrations:
+    revenue 195.00, cost 110.00, profit 85.00."""
+    p = pharmacy_db(tmp)
+    con = sqlite3.connect(p)
+    for t in ("refund_items", "refunds", "sale_items", "payments", "sales"):
+        con.execute(f"DELETE FROM {t}")
+    con.execute("INSERT INTO products (id, name) VALUES (2, 'Amoxil')")
+    con.execute("INSERT INTO sales (id, cashier_user_id, subtotal, discount_amount, total_amount, created_at) VALUES (1, 1, 10000, 0, 10000, '2026-10-20 09:00:00')")
+    con.execute("INSERT INTO sale_items (id, sale_id, product_id, batch_id, quantity, unit_price, line_total, unit_cost, qty_refunded) VALUES (1, 1, 1, 1, 4, 2500, 10000, 1000, 1)")
+    con.execute("INSERT INTO refunds (id, sale_id, processed_by_user_id, reason, method, total_amount, created_at) VALUES (1, 1, 1, 'DAMAGED', 'CASH', 2500, '2026-10-20 10:00:00')")
+    con.execute("INSERT INTO refund_items (id, refund_id, sale_item_id, product_id, batch_id, quantity, unit_price, line_total, restocked) VALUES (1, 1, 1, 1, 1, 1, 2500, 2500, 0)")
+    con.execute("INSERT INTO sales (id, cashier_user_id, subtotal, discount_amount, total_amount, created_at) VALUES (2, 1, 10000, 0, 10000, '2026-10-20 11:00:00')")
+    con.execute("INSERT INTO sale_items (id, sale_id, product_id, batch_id, quantity, unit_price, line_total, unit_cost, qty_refunded) VALUES (2, 2, 2, 2, 2, 5000, 10000, 3000, 1)")
+    con.execute("INSERT INTO refunds (id, sale_id, processed_by_user_id, reason, method, total_amount, created_at) VALUES (2, 2, 1, 'CUSTOMER_CHANGED_MIND', 'CASH', 5000, '2026-10-20 12:00:00')")
+    con.execute("INSERT INTO refund_items (id, refund_id, sale_item_id, product_id, batch_id, quantity, unit_price, line_total, restocked) VALUES (2, 2, 2, 2, 2, 1, 5000, 5000, 1)")
+    con.execute("INSERT INTO sales (id, cashier_user_id, subtotal, discount_amount, total_amount, created_at) VALUES (3, 1, 7500, 500, 7000, '2026-10-21 09:00:00')")
+    con.execute("INSERT INTO sale_items (id, sale_id, product_id, batch_id, quantity, unit_price, line_total, unit_cost, qty_refunded) VALUES (3, 3, 1, 1, 1, 2500, 2500, 1000, 0)")
+    con.execute("INSERT INTO sale_items (id, sale_id, product_id, batch_id, quantity, unit_price, line_total, unit_cost, qty_refunded) VALUES (4, 3, 2, 2, 1, 5000, 5000, 3000, 0)")
+    con.commit()
+    con.close()
+    return p
+
+
+def test_pharmacy_sales_carry_the_cost_the_apps_own_profit_report_uses(client, tmp_path):
+    rig = Rig(client, tmp_path, "pharmacy", pharmacy_cost_db)
+    rig.tick(2)
+    assert rig.summary()["state"] == "connected"
+    sales = {e.entity_id: e for e in rig.events("sale")}
+    assert {k: float(v.amount) for k, v in sales.items()} == {"sales:1": 75.0, "sales:2": 50.0, "sales:3": 70.0}
+    # S1 4 x 10.00 = 40 (the damaged unit's cost stays) | S2 2 x 30.00 - 30.00 for the unit put back = 30 | S3 10.00 + 30.00 = 40
+    assert {k: v.metadata_json["cost"] for k, v in sales.items()} == {"sales:1": 40.0, "sales:2": 30.0, "sales:3": 40.0}
+    revenue = sum(float(e.amount) for e in sales.values())
+    cost = sum(e.metadata_json["cost"] for e in sales.values())
+    assert (revenue, cost, revenue - cost) == (195.0, 110.0, 85.0)          # the app's profit report on the same rows
+
+    from app.core import gross_profit as gp
+    db = SessionLocal()
+    try:
+        w = gp.window(db, rig.tenant, dt.datetime(2026, 10, 19), dt.datetime(2026, 10, 23))
+        assert w["gross_profit"] == 85.0 and w["coverage_pct"] == 100.0 and w["available"] is True
+    finally:
+        db.close()
+
+
+def _days_from_today(n):
+    return (dt.date.today() + dt.timedelta(days=n)).isoformat()
+
+
+def smepro_expiry_db(tmp):
+    """smePro layout plus one item whose batches sit at known distances from today (days to expiry: expired 2 x 7.00; today 1 x 9.00;
+    in 10 days 3 x 8.00; in 29 days 2 x 6.00; in 31 days 1 x 6.50; far off 1 x 1.00). Checked against smePro's own expiry report on a
+    database built by its migrations: expired 2 units worth 14.00, expiring 6 units."""
+    p = smepro_db(tmp)
+    con = sqlcipher3.connect(str(p))
+    con.execute(f"PRAGMA key = \"x'{KEY}'\"")
+    con.execute("INSERT INTO module_inventory (id, business_id, sku, name, quantity, unit_cost, unit_price, created_at, updated_at) VALUES ('x1', 'b1', 'X1', 'Expiry Item', 10, 500, 900, '2026-10-01', '2026-10-01')")
+    for i, (days, qty, cost) in enumerate(((-10, 2, 700), (0, 1, 900), (10, 3, 800), (29, 2, 600), (31, 1, 650), (300, 1, 100))):
+        con.execute("INSERT INTO inventory_batches (id, business_id, inventory_record_id, quantity_received, quantity_remaining, unit_cost, unit_price, expiry_date, received_at) VALUES (?, 'b1', 'x1', ?, ?, ?, 900, ?, '2026-01-01')",
+                    (f"xb{i}", qty, qty, cost, _days_from_today(days)))
+    con.commit(); con.close()
+    return p
+
+
+def test_smepro_stock_carries_what_is_expired_and_expiring_as_its_own_report_counts_it(client, tmp_path):
+    rig = Rig(client, tmp_path, "smepro", smepro_expiry_db)
+    rig.tick()
+    assert client.post(f"/api/agent/{rig.cid}/settings?tenant_id={rig.tenant}", json={"scope_id": "b1"}, headers=rig.h).status_code == 200
+    rig.runner.heartbeat()
+    rig.tick(2)
+    m = {e.entity_id: e for e in rig.events("stock")}["stock:x1"].metadata_json
+    assert (m["expired_units"], m["expired_value"]) == (2, 14.0)                       # smePro: before today is expired
+    assert (m["expiring_units"], m["expiring_value"]) == (6, 45.0)                     # today and the next 30 days; 1 x 9.00 + 3 x 8.00 + 2 x 6.00
+    assert m["value"] == 66.5                                                          # live batches at their own cost, expired ones included, as smePro's stock value is
+
+
+def pharmacy_expiry_db(tmp):
+    """Pharmacy batches at known distances from today for product 1 (expired 7 x 3.00; today 2 x 5.00, which the app counts as expired;
+    in 10 days 4 x 6.00; in 29 days 5 x 7.00; in 31 days 3 x 8.00) and a far-off one for product 2. Checked against the app's own expired
+    stock report on a database built by its migrations: 31.00 expired."""
+    p = pharmacy_db(tmp)
+    con = sqlite3.connect(p)
+    con.execute("DELETE FROM medicine_batches")
+    for i, (pid, days, qty, cost) in enumerate(((1, -10, 7, 300), (1, 0, 2, 500), (1, 10, 4, 600), (1, 29, 5, 700), (1, 31, 3, 800), (2, 200, 9, 100)), start=1):
+        con.execute("INSERT INTO medicine_batches (id, product_id, batch_number, expiry_date, qty_received, qty_remaining, cost_price, selling_price) VALUES (?, ?, ?, ?, ?, ?, ?, 2500)",
+                    (i, pid, f"B{i}", _days_from_today(days), qty, qty, cost))
+    con.execute("INSERT OR IGNORE INTO products (id, name) VALUES (2, 'Amoxil')")
+    con.commit(); con.close()
+    return p
+
+
+def test_pharmacy_stock_carries_what_is_expired_and_expiring_as_the_app_counts_it(client, tmp_path):
+    rig = Rig(client, tmp_path, "pharmacy", pharmacy_expiry_db)
+    rig.tick(2)
+    stock = {e.entity_id: e for e in rig.events("stock")}
+    m = stock["stock:1"].metadata_json
+    assert (m["expired_units"], m["expired_value"]) == (9, 31.0)                       # 7 x 3.00 + 2 x 5.00: the app treats the expiry day as expired
+    assert (m["expiring_units"], m["expiring_value"]) == (9, 59.0)                     # 4 x 6.00 + 5 x 7.00; the 31-day batch is not expiring yet
+    assert float(stock["stock:1"].quantity) == 12 and m["value"] == 59.0 + 24.0        # sellable: the two live batches inside 30 days (9) plus the 31-day one (3)
+    m2 = stock["stock:2"].metadata_json
+    assert (m2["expired_value"], m2["expiring_value"]) == (0.0, 0.0)
+
+
 @pytest.fixture()
 def imara(client, tmp_path):
     return Rig(client, tmp_path, "imara", imara_db)

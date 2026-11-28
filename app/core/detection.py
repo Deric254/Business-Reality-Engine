@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.models.core import BusinessEvent, Tenant
 from app.models.alerts import Alert, AlertSeverity, AlertState
+from app.models.config import MonitoredMetric
 from app.core.coverage import coverage_pct_for_entity
 from app.core.clock import utcnow
 
@@ -30,22 +31,35 @@ from app.core.clock import utcnow
 METRIC_FIELDS = ("amount", "quantity")  # the only numeric event columns a metric may sum
 
 
-def _sum_metric(db: Session, tenant_id: str, entity: str, field: str, start: datetime, end: datetime) -> float:
+def default_direction(entity: str) -> str:
+    """Which way is BAD for a metric nobody has configured: a rise for what is spent, a drop for everything else.
+    The one place this rule lives; the scheduler's defaults, the metric suggestions and outcome measurement all read it."""
+    return "rise" if entity == "expense" else "drop"
+
+
+def bad_direction(db: Session, tenant_id: str, entity: str, field: str) -> str:
+    """'drop' or 'rise': the way a move in this business's own monitored metric hurts. The owner's setting wins when there is one."""
+    row = (db.query(MonitoredMetric.direction)
+           .filter(MonitoredMetric.tenant_id == tenant_id, MonitoredMetric.entity == entity, MonitoredMetric.field == field)
+           .order_by(MonitoredMetric.created_at).first())
+    return row[0] if row else default_direction(entity)
+
+
+def _sum_metric(db: Session, tenant_id: str, entity: str, field: str, start: datetime, end: datetime,
+                location: Optional[str] = None) -> float:
     if field not in METRIC_FIELDS:   # never getattr() a caller-supplied name
         raise ValueError(f"field must be one of {METRIC_FIELDS}")
     col = getattr(BusinessEvent, field)
-    result = (
-        db.query(func.coalesce(func.sum(col), 0))
-        .filter(
-            BusinessEvent.tenant_id == tenant_id,
-            BusinessEvent.entity == entity,
-            BusinessEvent.timestamp >= start,
-            BusinessEvent.timestamp < end,
-            BusinessEvent.validation_status == "validated",
-        )
-        .scalar()
+    query = db.query(func.coalesce(func.sum(col), 0)).filter(
+        BusinessEvent.tenant_id == tenant_id,
+        BusinessEvent.entity == entity,
+        BusinessEvent.timestamp >= start,
+        BusinessEvent.timestamp < end,
+        BusinessEvent.validation_status == "validated",
     )
-    return float(result or 0)
+    if location is not None:         # one branch only
+        query = query.filter(BusinessEvent.location == location)
+    return float(query.scalar() or 0)
 
 
 PARTIAL_MIN_COVERAGE = 0.25      # an earlier window with less than a quarter of its days on record is a sliver, not a "usual"
