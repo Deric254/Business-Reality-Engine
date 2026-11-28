@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { businessApi, type Insight, type InsightEpisode, type InsightReference } from "../api/client";
-import { Card } from "./ui";
+import { Card, Section } from "./ui";
 
 const COLOUR = { high: "#d92d20", medium: "#d4a017", good: "#12b76a" } as const;
 const HEAD = (k: string) => k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -21,15 +21,17 @@ export function Insights({ tenantId, currency }: { tenantId: string; currency: s
   }, [tenantId]);
   if (items.length === 0 && past.length === 0) return null;
   return (
-    <section aria-label="What your records show" className="space-y-3">
-      <h2 className="text-lg font-semibold">What your records show</h2>
-      {items.map((f) => (
+    <Section collapsible bare defaultOpen title="What your records show" badge={items.length ? `${items.length} ${items.length === 1 ? "finding" : "findings"}` : undefined}>
+      {items.map((f, idx) => (
         <Card key={f.kind} accent={COLOUR[f.severity]} className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-semibold">{f.title}</h3>
             {(f.cost ?? f.gain) && <span className="text-sm font-medium">{f.gain ? "+" : ""}{currency} {Math.round((f.cost ?? f.gain)!.amount).toLocaleString("en-US")} <span className="text-ink-muted font-normal">{(f.cost ?? f.gain)!.basis}</span></span>}
           </div>
           <p>{f.what}</p>
+          <details open={idx === 0} className="space-y-3">
+            <summary className="cursor-pointer text-sm font-medium text-info py-1 max-lg:py-2.5">Why, the numbers and what to do</summary>
+            <div className="space-y-3 mt-2">
           <p className="text-sm text-ink-muted"><strong className="text-ink-text">Why: </strong>{f.why}</p>
           {f.rows.length > 0 && (
             <div className="overflow-x-auto"><table className="text-sm w-full"><thead><tr>{Object.keys(f.rows[0]).map((k) => <th key={k} className="text-left pr-4 font-medium text-ink-muted">{HEAD(k)}</th>)}</tr></thead>
@@ -44,6 +46,8 @@ export function Insights({ tenantId, currency }: { tenantId: string; currency: s
                   <div className="text-ink-muted">{x.snippet}</div></li>))}</ul>
             </details>
           )}
+            </div>
+          </details>
         </Card>
       ))}
       {past.length > 0 && (
@@ -60,6 +64,6 @@ export function Insights({ tenantId, currency }: { tenantId: string; currency: s
           </ul>
         </details>
       )}
-    </section>
+    </Section>
   );
 }

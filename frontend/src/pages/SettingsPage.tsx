@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Shell } from "../components/Shell";
-import { PageTitle } from "../components/ui";
+import { PageTitle, Section, btnCls, primaryCls } from "../components/ui";
 import { api, settingsApi, tenantApi, usersApi, ApiError, type Channel, type Metric, type Tenant, type UserRow } from "../api/client";
 import { PasswordForm } from "../components/PasswordForm";
 import { RecoveryNudge } from "../components/RecoveryNudge";
@@ -24,7 +24,7 @@ const KINDS: [string, string][] = [
 const DIGEST_OK = ["email", "slack", "teams"];
 
 /** Quiet hours, daily digest and filters for one channel. Shown in the business's own time; stored in UTC. */
-function ChannelOptions({ c, zone, onSave }: { c: Channel; zone: string; onSave: (patch: Parameters<typeof settingsApi.updateChannel>[2]) => void }) {
+function ChannelOptions({ c, zone, pending, onSave }: { c: Channel; zone: string; pending: boolean; onSave: (patch: Parameters<typeof settingsApi.updateChannel>[2]) => void }) {
   const [qs, setQs] = useState(c.quiet_start ? utcToLocal(c.quiet_start, zone) : "");
   const [qe, setQe] = useState(c.quiet_end ? utcToLocal(c.quiet_end, zone) : "");
   const [mode, setMode] = useState(c.digest_mode);
@@ -58,7 +58,7 @@ function ChannelOptions({ c, zone, onSave }: { c: Channel; zone: string; onSave:
         <label className="sm:col-span-2 text-xs text-ink-muted">Only these record types, comma separated (blank = all)
           <input className={`${f} block mt-1 w-full`} value={ents} onChange={(e) => setEnts(e.target.value)} placeholder="sale, expense" /></label>
       </div>
-      <button className="mt-3 bg-info text-white font-semibold hover:brightness-110 rounded-sm px-3 py-1 text-xs" onClick={() => {
+      <button className={`${primaryCls} mt-3`} disabled={pending} onClick={() => {
         const entities = ents.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
         const quiet = qs && qe ? { quiet_start: localToUtc(qs, zone), quiet_end: localToUtc(qe, zone) } : { clear_quiet_hours: true };
         onSave({ ...quiet, digest_mode: mode, digest_hour: localHourToUtc(hour, zone), filter_kinds: kinds.length ? kinds : null, filter_entities: entities.length ? entities : null,
@@ -81,6 +81,7 @@ function SettingsBody() {
   const [notice, setNotice] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [pending, setPending] = useState(false);       // a save is in flight: its buttons wait, so a double tap cannot send it twice
   const [temp, setTemp] = useState<{ email: string; password: string } | null>(null);
   const [uEmail, setUEmail] = useState("");
   const [uRole, setURole] = useState<"owner" | "staff">("staff");
@@ -117,10 +118,9 @@ function SettingsBody() {
     }).catch((e) => setError(errText(e)));
   }, [load]);
 
-  useEffect(() => { if (tenant && window.location.hash === "#sq") document.getElementById("sq")?.scrollIntoView(); }, [tenant]);
-
   async function run(action: () => Promise<unknown>, done?: string) {
-    if (!tenant) return;
+    if (!tenant || pending) return;
+    setPending(true);
     setError(null);
     setNotice(null);
     try {
@@ -129,6 +129,8 @@ function SettingsBody() {
       await load(tenant);
     } catch (e) {
       setError(errText(e));
+    } finally {
+      setPending(false);
     }
   }
 
@@ -143,7 +145,8 @@ function SettingsBody() {
   }
 
   async function test(c: Channel) {
-    if (!tenant) return;
+    if (!tenant || pending) return;
+    setPending(true);
     setError(null);
     setNotice(null);
     try {
@@ -152,6 +155,8 @@ function SettingsBody() {
       else setError(`Test failed: ${r.error ?? "unknown error"}`);
     } catch (e) {
       setError(errText(e));
+    } finally {
+      setPending(false);
     }
   }
 
@@ -179,7 +184,7 @@ function SettingsBody() {
   }
 
   const field = "bg-panel border border-field rounded-sm px-2 py-1.5 text-sm text-ink-text";
-  const btn = "text-xs border border-border rounded-sm px-2 py-1 max-lg:py-2 text-ink-muted hover:text-ink-text";
+  const btn = btnCls;
 
   return (
     <div className="space-y-10 max-w-3xl">
@@ -194,21 +199,17 @@ function SettingsBody() {
         {tenant && isOwner && <AdvisorSharing />}
 
         {tenant && (
-          <section aria-labelledby="ai">
-            <h2 id="ai" className="text-base font-semibold mb-1">AI assistant</h2>
-            <p className="text-sm text-ink-muted mb-4">Powers the Ask box and the plain-language explanations on alerts. Add one or more keys; you can use free providers.</p>
+          <Section collapsible id="ai" title="AI assistant" hint="Powers the Ask box and the plain-language explanations on alerts. Add one or more keys; you can use free providers.">
             <AiProviders tenantId={tenant.id} isOwner={isOwner} />
-          </section>
+          </Section>
         )}
 
-        <section aria-labelledby="ch">
-          <h2 id="ch" className="text-base font-semibold mb-1">Where alerts are sent</h2>
-          <p className="text-sm text-ink-muted mb-4">Each channel receives alerts at or above its severity. Only owners can change channels.</p>
+        <Section collapsible id="ch" title="Where alerts are sent" hint="Each channel receives alerts at or above its severity. Only owners can change channels." defaultOpen badge={channels.length ? `${channels.length} set up` : "none yet"}>
           {secret && (
             <div className="mb-4 p-3 bg-panel border border-border rounded-sm text-sm">
               <p className="mb-1">Signing secret for the new webhook. Copy it now; it is shown only once.</p>
               <code className="kpi-figure break-all select-all">{secret}</code>
-              <button className={`${btn} ml-3`} onClick={() => setSecret(null)}>Done</button>
+              <button className={`${btn} ml-3`} disabled={pending} onClick={() => setSecret(null)}>Done</button>
             </div>
           )}
           {channels.length === 0 ? (
@@ -218,20 +219,20 @@ function SettingsBody() {
               {channels.map((c) => (
                 <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
                   <span className="text-ink-muted w-16">{c.channel_type}</span>
-                  <span className="flex-1 break-all">{c.target}</span>
+                  <span className="flex-1 min-w-40 break-all">{c.target}</span>
                   <select
-                    aria-label={`Minimum severity for ${c.target}`} value={c.min_severity} className={field}
+                    aria-label={`Minimum severity for ${c.target}`} value={c.min_severity} disabled={pending} className={field}
                     onChange={(e) => run(() => settingsApi.updateChannel(tenant!.id, c.id, { min_severity: e.target.value }))}
                   >
                     {SEVERITIES.map((s) => <option key={s} value={s}>{s}+</option>)}
                   </select>
                   <label className="flex items-center gap-1 text-ink-muted">
-                    <input type="checkbox" checked={c.enabled} onChange={(e) => run(() => settingsApi.updateChannel(tenant!.id, c.id, { enabled: e.target.checked }))} />
+                    <input type="checkbox" checked={c.enabled} disabled={pending} onChange={(e) => run(() => settingsApi.updateChannel(tenant!.id, c.id, { enabled: e.target.checked }))} />
                     On
                   </label>
-                  <button className={btn} onClick={() => test(c)}>Send test</button>
-                  <button className={btn} onClick={() => run(() => settingsApi.deleteChannel(tenant!.id, c.id), "Channel removed.")}>Remove</button>
-                  <ChannelOptions key={`${c.id}${zone}${c.quiet_start}${c.quiet_end}${c.digest_mode}${c.digest_hour}${(c.filter_kinds ?? []).join()}${(c.filter_entities ?? []).join()}`} c={c} zone={zone}
+                  <button className={btn} disabled={pending} onClick={() => test(c)}>Send test</button>
+                  <button className={btn} disabled={pending} onClick={() => { if (window.confirm(`Stop sending alerts to ${c.target}?`)) run(() => settingsApi.deleteChannel(tenant!.id, c.id), "Channel removed."); }}>Remove</button>
+                  <ChannelOptions key={`${c.id}${zone}${c.quiet_start}${c.quiet_end}${c.digest_mode}${c.digest_hour}${(c.filter_kinds ?? []).join()}${(c.filter_entities ?? []).join()}`} c={c} zone={zone} pending={pending}
                     onSave={(patch) => run(() => settingsApi.updateChannel(tenant!.id, c.id, patch), "Options saved.")} />
                 </li>
               ))}
@@ -258,36 +259,34 @@ function SettingsBody() {
                 {SEVERITIES.map((s) => <option key={s} value={s}>{s} and above</option>)}
               </select>
             </label>
-            <button type="submit" className="bg-info text-white font-semibold hover:brightness-110 rounded-sm px-3 py-1.5 text-sm">Add channel</button>
+            <button type="submit" className={primaryCls} disabled={pending}>Add channel</button>
           </form>
-        </section>
+        </Section>
 
         {isOwner && (
-          <section aria-labelledby="us">
-            <h2 id="us" className="text-base font-semibold mb-1">People</h2>
-            <p className="text-sm text-ink-muted mb-4">Owners manage settings, channels and people. Staff can view everything else. A new person gets a one-time temporary password and must choose their own at first sign-in.</p>
+          <Section collapsible id="us" title="People" hint="Owners manage settings, channels and people. Staff can view everything else. A new person gets a one-time temporary password and must choose their own at first sign-in." badge={`${users.length} ${users.length === 1 ? "person" : "people"}`}>
             {temp && (
               <div role="status" className="border border-border bg-panel rounded-sm p-3 mb-4 text-sm">
                 <p className="mb-1">Temporary password for <strong>{temp.email}</strong>. Share it privately; it is shown only once.</p>
                 <code className="kpi-figure break-all select-all">{temp.password}</code>
-                <button className={`${btn} ml-3`} onClick={() => setTemp(null)}>Done</button>
+                <button className={`${btn} ml-3`} disabled={pending} onClick={() => setTemp(null)}>Done</button>
               </div>
             )}
             <ul className="divide-y divide-border border border-border rounded-sm mb-4">
               {users.map((u) => (
                 <li key={u.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                  <span className="flex-1 break-all">{u.email}{u.is_me ? " (you)" : ""}{u.must_change_password ? " · hasn't signed in yet" : ""}</span>
-                  {u.must_change_password && !u.is_me && <button className={btn} onClick={() => run(() => usersApi.resendInvite(tenant!.id, u.id), "Invitation re-sent.")}>Resend invite</button>}
+                  <span className="flex-1 min-w-40 break-all">{u.email}{u.is_me ? " (you)" : ""}{u.must_change_password ? " · hasn't signed in yet" : ""}</span>
+                  {u.must_change_password && !u.is_me && <button className={btn} disabled={pending} onClick={() => run(() => usersApi.resendInvite(tenant!.id, u.id), "Invitation re-sent.")}>Resend invite</button>}
                   <select
-                    aria-label={`Role for ${u.email}`} value={u.role} disabled={u.is_me} className={field}
+                    aria-label={`Role for ${u.email}`} value={u.role} disabled={u.is_me || pending} className={field}
                     onChange={(e) => run(() => usersApi.setRole(tenant!.id, u.id, e.target.value as "owner" | "staff"), "Role updated.")}
                   >
                     <option value="staff">staff</option>
                     <option value="owner">owner</option>
                   </select>
-                  {!u.is_me && <button className={btn} onClick={() => resetUser(u)}>Reset password</button>}
+                  {!u.is_me && <button className={btn} disabled={pending} onClick={() => resetUser(u)}>Reset password</button>}
                   {!u.is_me && (
-                    <button className={btn} onClick={() => { if (window.confirm(`Remove ${u.email}? They are signed out immediately.`)) run(() => usersApi.remove(tenant!.id, u.id), "Person removed."); }}>Remove</button>
+                    <button className={btn} disabled={pending} onClick={() => { if (window.confirm(`Remove ${u.email}? They are signed out immediately.`)) run(() => usersApi.remove(tenant!.id, u.id), "Person removed."); }}>Remove</button>
                   )}
                 </li>
               ))}
@@ -302,39 +301,33 @@ function SettingsBody() {
                   <option value="owner">owner</option>
                 </select>
               </label>
-              <button type="button" onClick={inviteUser} className="bg-info text-white font-semibold hover:brightness-110 rounded-sm px-3 py-1.5 text-sm">Invite by email</button>
-              <button type="submit" className={btn}>Create with temporary password</button>
+              <button type="button" onClick={inviteUser} className={primaryCls} disabled={pending}>Invite by email</button>
+              <button type="submit" className={btn} disabled={pending}>Create with temporary password</button>
             </form>
-          </section>
+          </Section>
         )}
 
-        <section aria-labelledby="pw">
-          <h2 id="pw" className="text-base font-semibold mb-1">Your password</h2>
-          <p className="text-sm text-ink-muted mb-4">Changing it signs you out of every other device.</p>
+        <Section collapsible id="pw" title="Your password" hint="Changing it signs you out of every other device.">
           <PasswordForm />
-        </section>
+        </Section>
 
-        <section aria-labelledby="sq">
-          <h2 id="sq" className="text-base font-semibold mb-1">Security questions</h2>
-          <p className="text-sm text-ink-muted mb-4">A way back into your account that works without email.</p>
+        <Section collapsible id="sq" title="Security questions" hint="A way back into your account that works without email.">
           <SecurityQuestionsForm />
-        </section>
+        </Section>
 
-        <section aria-labelledby="mt">
-          <h2 id="mt" className="text-base font-semibold mb-1">What is watched</h2>
-          <p className="text-sm text-ink-muted mb-4">An alert is raised when the latest period moves the bad way against the average of the previous four by more than the threshold. Trends, unusual days, and silent data sources are also watched for every metric. Once you add a metric, only the metrics listed here are watched.</p>
+        <Section collapsible id="mt" title="What is watched" hint="An alert is raised when the latest period moves the bad way against the average of the previous four by more than the threshold. Trends, unusual days, and silent data sources are also watched for every metric. Once you add a metric, only the metrics listed here are watched." badge={metrics.length ? `${metrics.length} set` : "default"}>
           {metrics.length === 0 ? (
             <p className="text-sm text-ink-muted mb-4">Nothing configured, so sales and expenses are watched weekly with a 10% threshold.</p>
           ) : (
             <ul className="divide-y divide-border border border-border rounded-sm mb-4">
               {metrics.map((m) => (
                 <li key={m.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                  <span className="flex-1">{m.entity} {m.field}, every {m.period_days} days, alert on a {Number(m.threshold_pct)}% {m.direction === "rise" ? "increase" : "drop"}{m.absolute_threshold != null ? `, or a total ${m.direction === "rise" ? "above" : "below"} ${Number(m.absolute_threshold).toLocaleString()}` : ""}</span>
+                  <span className="flex-1 min-w-40">{m.entity} {m.field}, every {m.period_days} days, alert on a {Number(m.threshold_pct)}% {m.direction === "rise" ? "increase" : "drop"}{m.absolute_threshold != null ? `, or a total ${m.direction === "rise" ? "above" : "below"} ${Number(m.absolute_threshold).toLocaleString()}` : ""}</span>
                   <label className="flex items-center gap-1 text-ink-muted">
-                    <input type="checkbox" checked={m.enabled} onChange={(e) => run(() => settingsApi.updateMetric(tenant!.id, m.id, { enabled: e.target.checked }))} />
+                    <input type="checkbox" checked={m.enabled} disabled={pending} onChange={(e) => run(() => settingsApi.updateMetric(tenant!.id, m.id, { enabled: e.target.checked }))} />
                     On
                   </label>
-                  <button className={btn} onClick={() => run(() => settingsApi.deleteMetric(tenant!.id, m.id), "Metric removed.")}>Remove</button>
+                  <button className={btn} disabled={pending} onClick={() => { if (window.confirm("Stop watching this?")) run(() => settingsApi.deleteMetric(tenant!.id, m.id), "Metric removed."); }}>Remove</button>
                 </li>
               ))}
             </ul>
@@ -367,9 +360,9 @@ function SettingsBody() {
             <label className="text-sm text-ink-muted">Fixed limit (optional)
               <input type="number" min={0} step="any" className={`${field} block mt-1 w-32`} value={mLimit} onChange={(e) => setMLimit(e.target.value)} />
             </label>
-            <button type="submit" className="bg-info text-white font-semibold hover:brightness-110 rounded-sm px-3 py-1.5 text-sm">Add metric</button>
+            <button type="submit" className={primaryCls} disabled={pending}>Add metric</button>
           </form>
-        </section>
+        </Section>
       </div>
     </div>
   );

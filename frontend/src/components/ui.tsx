@@ -1,20 +1,78 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 export const inputCls = "bg-panel border border-field rounded-sm px-3 py-2 text-sm text-ink-text w-full placeholder:text-ink-faint";
 export const btnCls = "text-sm font-medium border border-field rounded-sm px-3.5 py-1.5 max-lg:py-2.5 text-ink-text bg-panel hover:bg-panel-raised disabled:opacity-50 transition-colors";
 export const primaryCls = "bg-info text-white font-semibold rounded-sm px-4 py-2 max-lg:py-2.5 text-sm hover:brightness-110 disabled:opacity-60 transition";
 
-export function Section({ title, hint, children, action }: { title: string; hint?: string; children: ReactNode; action?: ReactNode }) {
-  return (
-    <section className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-          {hint && <p className="text-sm text-ink-muted mt-0.5 max-w-prose">{hint}</p>}
+type SectionProps = {
+  title: string; hint?: string; children: ReactNode; action?: ReactNode;
+  /** Folds the section behind its heading. Closed unless `defaultOpen`. Without it the section looks and works exactly as before. */
+  collapsible?: boolean; defaultOpen?: boolean;
+  /** Short summary shown on the closed heading, for example "3 people". */
+  badge?: string;
+  /** Collapsible without its own white panel, for content that already sits in cards. */
+  bare?: boolean;
+  /** Lets a link such as `/settings#ai` open this section and scroll to it. */
+  id?: string;
+};
+
+const Chevron = ({ open }: { open: boolean }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    className={`shrink-0 text-ink-muted transition-transform ${open ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
+);
+
+export function Section({ title, hint, children, action, collapsible = false, defaultOpen = false, badge, bare = false, id }: SectionProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const panel = useId();
+  const box = useRef<HTMLElement>(null);
+
+  // A link to #id (on arrival, or later) opens the section and brings it into view.
+  useEffect(() => {
+    if (!collapsible || !id) return;
+    const here = () => {
+      if (window.location.hash !== `#${id}`) return;
+      setOpen(true);
+      requestAnimationFrame(() => box.current?.scrollIntoView?.({ block: "start" }));
+    };
+    here();
+    window.addEventListener("hashchange", here);
+    return () => window.removeEventListener("hashchange", here);
+  }, [collapsible, id]);
+
+  if (!collapsible) {
+    return (
+      <section id={id} className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+            {hint && <p className="text-sm text-ink-muted mt-0.5 max-w-prose">{hint}</p>}
+          </div>
+          {action}
         </div>
-        {action}
+        {children}
+      </section>
+    );
+  }
+
+  return (
+    <section ref={box} id={id} className={bare ? "" : "bg-panel border border-border rounded-xl"}>
+      <h2>
+        <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}
+          className={`w-full flex items-center gap-3 text-left rounded-xl transition-colors max-lg:min-h-12 ${bare ? "py-2 hover:bg-panel-raised -mx-2 px-2" : "px-4 sm:px-5 py-4 max-lg:min-h-14 hover:bg-panel-raised"}`}>
+          <Chevron open={open} />
+          <span className="flex-1 min-w-0 text-lg font-semibold tracking-tight">{title}</span>
+          {badge && <span className="text-sm font-normal text-ink-muted shrink-0">{badge}</span>}
+        </button>
+      </h2>
+      <div id={panel} hidden={!open} className={bare ? "pt-2 space-y-3" : "px-4 sm:px-5 pb-5 pt-1 space-y-3"}>
+        {(hint || action) && (
+          <div className="flex items-start justify-between gap-3">
+            {hint ? <p className="text-sm text-ink-muted max-w-prose">{hint}</p> : <span />}
+            {action}
+          </div>
+        )}
+        {children}
       </div>
-      {children}
     </section>
   );
 }

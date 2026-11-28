@@ -89,7 +89,7 @@ function QualitySection({ tenantId, days }: { tenantId: string; days: number }) 
   useEffect(() => { businessApi.quality(tenantId, days).then(setQ).catch(() => setQ(null)); }, [tenantId, days, tick]);
   if (!q) return null;
   return (
-    <Section title={t("biz.quality")} hint={`${q.events.toLocaleString()} events checked, ${q.failed} failed validation.`}>
+    <Section title={t("biz.quality")} collapsible hint={`${q.events.toLocaleString()} events checked, ${q.failed} failed validation.`}>
       <div className="grid md:grid-cols-2 gap-3">
         <Card>
           <div className="kpi-figure text-2xl mb-3">{Math.round(q.score)}<span className="text-sm text-ink-muted"> / 100</span></div>
@@ -139,7 +139,7 @@ function DiscoverySection({ tenantId, isOwner }: { tenantId: string; isOwner: bo
   if (!d) return <Notice error={err} />;
   const cols: [string, keyof Discovery["entities"][number]][] = [["amount", "has_amount_pct"], ["quantity", "has_quantity_pct"], ["customer", "has_customer_pct"], ["product", "has_product_pct"], ["location", "has_location_pct"]];
   return (
-    <Section title={t("biz.discovery")} hint="What kinds of records exist, how complete they are, and what could be watched.">
+    <Section title={t("biz.discovery")} collapsible hint="What kinds of records exist, how complete they are, and what could be watched.">
       <Notice error={err} notice={notice} />
       {d.entities.length === 0 ? <Empty>No data yet. Connect a source under Data sources.</Empty> : (
         <div className="overflow-x-auto border border-border rounded-sm">
@@ -199,7 +199,7 @@ function RelationshipsSection({ tenantId }: { tenantId: string }) {
   }, [tenantId, sel, days]);
   if (entities.length === 0) return null;
   return (
-    <Section title={t("biz.relationships")} hint="Pick a customer, product or supplier to see what it is tied to and how much it matters.">
+    <Section title={t("biz.relationships")} collapsible hint="Pick a customer, product or supplier to see what it is tied to and how much it matters.">
       <div className="flex flex-wrap gap-2">
         <select aria-label="Type" className={`${inputCls} !w-auto`} value={type} onChange={(e) => { setType(e.target.value); setSel(""); }}>
           {types.map((x) => <option key={x}>{x}</option>)}
@@ -256,7 +256,7 @@ function ContextSection({ tenantId, isOwner }: { tenantId: string; isOwner: bool
   }
   const add = (e: FormEvent) => { e.preventDefault(); act(async () => { await businessApi.addContext(tenantId, { kind, name: name.trim(), starts_on: from, ends_on: to || null }); setName(""); setTo(""); }, "Added."); };
   return (
-    <Section title={t("biz.context")} hint="Holidays and promotions explain swings, so alerts during them are judged fairly."
+    <Section title={t("biz.context")} collapsible hint="Holidays and promotions explain swings, so alerts during them are judged fairly."
       action={isOwner ? <button className={btnCls} onClick={() => act(async () => { const r = await businessApi.syncHolidays(tenantId); setNotice(`${r.added} holiday(s) added.`); })}>Load public holidays</button> : undefined}>
       <Notice error={err} notice={notice} />
       {items.length === 0 ? <Empty>{t("common.none")}</Empty> : (
@@ -301,7 +301,7 @@ function FxSection({ tenantId, base, isOwner }: { tenantId: string; base: string
     } catch (x) { setErr(errText(x)); }
   }
   return (
-    <Section title={t("biz.fx")} hint={`Rates are units of ${base} per 1 unit of the foreign currency, effective from a date. Events in other currencies convert with the latest rate on or before their date.`}>
+    <Section title={t("biz.fx")} collapsible hint={`Rates are units of ${base} per 1 unit of the foreign currency, effective from a date. Events in other currencies convert with the latest rate on or before their date.`}>
       <Notice error={err} notice={notice} />
       {rows.length === 0 ? <Empty>{t("common.none")}</Empty> : (
         <div className="overflow-x-auto border border-border rounded-sm"><table className="w-full text-sm">
