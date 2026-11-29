@@ -184,7 +184,6 @@ function SettingsBody() {
   }
 
   const field = "bg-panel border border-field rounded-sm px-2 py-1.5 text-sm text-ink-text";
-  const btn = btnCls;
 
   return (
     <div className="space-y-10 max-w-3xl">
@@ -209,7 +208,7 @@ function SettingsBody() {
             <div className="mb-4 p-3 bg-panel border border-border rounded-sm text-sm">
               <p className="mb-1">Signing secret for the new webhook. Copy it now; it is shown only once.</p>
               <code className="kpi-figure break-all select-all">{secret}</code>
-              <button className={`${btn} ml-3`} disabled={pending} onClick={() => setSecret(null)}>Done</button>
+              <button className={`${btnCls} ml-3`} disabled={pending} onClick={() => setSecret(null)}>Done</button>
             </div>
           )}
           {channels.length === 0 ? (
@@ -230,8 +229,8 @@ function SettingsBody() {
                     <input type="checkbox" checked={c.enabled} disabled={pending} onChange={(e) => run(() => settingsApi.updateChannel(tenant!.id, c.id, { enabled: e.target.checked }))} />
                     On
                   </label>
-                  <button className={btn} disabled={pending} onClick={() => test(c)}>Send test</button>
-                  <button className={btn} disabled={pending} onClick={() => { if (window.confirm(`Stop sending alerts to ${c.target}?`)) run(() => settingsApi.deleteChannel(tenant!.id, c.id), "Channel removed."); }}>Remove</button>
+                  <button className={btnCls} disabled={pending} onClick={() => test(c)}>Send test</button>
+                  <button className={btnCls} disabled={pending} onClick={() => { if (window.confirm(`Stop sending alerts to ${c.target}?`)) run(() => settingsApi.deleteChannel(tenant!.id, c.id), "Channel removed."); }}>Remove</button>
                   <ChannelOptions key={`${c.id}${zone}${c.quiet_start}${c.quiet_end}${c.digest_mode}${c.digest_hour}${(c.filter_kinds ?? []).join()}${(c.filter_entities ?? []).join()}`} c={c} zone={zone} pending={pending}
                     onSave={(patch) => run(() => settingsApi.updateChannel(tenant!.id, c.id, patch), "Options saved.")} />
                 </li>
@@ -269,14 +268,14 @@ function SettingsBody() {
               <div role="status" className="border border-border bg-panel rounded-sm p-3 mb-4 text-sm">
                 <p className="mb-1">Temporary password for <strong>{temp.email}</strong>. Share it privately; it is shown only once.</p>
                 <code className="kpi-figure break-all select-all">{temp.password}</code>
-                <button className={`${btn} ml-3`} disabled={pending} onClick={() => setTemp(null)}>Done</button>
+                <button className={`${btnCls} ml-3`} disabled={pending} onClick={() => setTemp(null)}>Done</button>
               </div>
             )}
             <ul className="divide-y divide-border border border-border rounded-sm mb-4">
               {users.map((u) => (
                 <li key={u.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
                   <span className="flex-1 min-w-40 break-all">{u.email}{u.is_me ? " (you)" : ""}{u.must_change_password ? " · hasn't signed in yet" : ""}</span>
-                  {u.must_change_password && !u.is_me && <button className={btn} disabled={pending} onClick={() => run(() => usersApi.resendInvite(tenant!.id, u.id), "Invitation re-sent.")}>Resend invite</button>}
+                  {u.must_change_password && !u.is_me && <button className={btnCls} disabled={pending} onClick={() => run(() => usersApi.resendInvite(tenant!.id, u.id), "Invitation re-sent.")}>Resend invite</button>}
                   <select
                     aria-label={`Role for ${u.email}`} value={u.role} disabled={u.is_me || pending} className={field}
                     onChange={(e) => run(() => usersApi.setRole(tenant!.id, u.id, e.target.value as "owner" | "staff"), "Role updated.")}
@@ -284,9 +283,9 @@ function SettingsBody() {
                     <option value="staff">staff</option>
                     <option value="owner">owner</option>
                   </select>
-                  {!u.is_me && <button className={btn} disabled={pending} onClick={() => resetUser(u)}>Reset password</button>}
+                  {!u.is_me && <button className={btnCls} disabled={pending} onClick={() => resetUser(u)}>Reset password</button>}
                   {!u.is_me && (
-                    <button className={btn} disabled={pending} onClick={() => { if (window.confirm(`Remove ${u.email}? They are signed out immediately.`)) run(() => usersApi.remove(tenant!.id, u.id), "Person removed."); }}>Remove</button>
+                    <button className={btnCls} disabled={pending} onClick={() => { if (window.confirm(`Remove ${u.email}? They are signed out immediately.`)) run(() => usersApi.remove(tenant!.id, u.id), "Person removed."); }}>Remove</button>
                   )}
                 </li>
               ))}
@@ -302,7 +301,7 @@ function SettingsBody() {
                 </select>
               </label>
               <button type="button" onClick={inviteUser} className={primaryCls} disabled={pending}>Invite by email</button>
-              <button type="submit" className={btn} disabled={pending}>Create with temporary password</button>
+              <button type="submit" className={btnCls} disabled={pending}>Create with temporary password</button>
             </form>
           </Section>
         )}
@@ -327,7 +326,7 @@ function SettingsBody() {
                     <input type="checkbox" checked={m.enabled} disabled={pending} onChange={(e) => run(() => settingsApi.updateMetric(tenant!.id, m.id, { enabled: e.target.checked }))} />
                     On
                   </label>
-                  <button className={btn} disabled={pending} onClick={() => { if (window.confirm("Stop watching this?")) run(() => settingsApi.deleteMetric(tenant!.id, m.id), "Metric removed."); }}>Remove</button>
+                  <button className={btnCls} disabled={pending} onClick={() => { if (window.confirm("Stop watching this?")) run(() => settingsApi.deleteMetric(tenant!.id, m.id), "Metric removed."); }}>Remove</button>
                 </li>
               ))}
             </ul>

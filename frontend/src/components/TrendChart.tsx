@@ -41,7 +41,7 @@ export function TrendChart({ current, previous, bucket = "day", height: heightPr
     const x = (i: number) => padL + (n <= 1 ? 0 : (i * (w - padL - padR)) / (n - 1));
     const y = (v: number) => padT + (1 - v / max) * (height - padT - padB);
     const line = (vals: number[]) => vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join("");
-    return { padL, padR, padT, padB, n, max, ticks: sc.ticks, x, y, line };
+    return { padL, padR, padT, padB, n, ticks: sc.ticks, x, y, line };
   }, [current, previous, w, height]);
 
   const { padL, padR, padT, padB, n, ticks, x, y, line } = geo;

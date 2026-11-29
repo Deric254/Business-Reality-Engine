@@ -332,7 +332,7 @@ export function ChartCard({ title, sub, note, children, table, className = "" }:
       {view === "chart" || !table ? children : <DataTable {...table} />}
       {note && (
         <details className="mt-3 text-xs text-ink-muted">
-          <summary className="inline-block cursor-pointer font-medium text-info py-1">How this is worked out</summary>
+          <summary className="inline-block font-medium text-info py-1">How this is worked out</summary>
           <p className="mt-1 max-w-prose">{note}</p>
         </details>
       )}

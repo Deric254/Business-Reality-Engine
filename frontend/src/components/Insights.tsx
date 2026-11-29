@@ -30,7 +30,7 @@ export function Insights({ tenantId, currency }: { tenantId: string; currency: s
           </div>
           <p>{f.what}</p>
           <details className="space-y-3">
-            <summary className="cursor-pointer text-sm font-medium text-info py-1 max-lg:py-2.5">Why, the numbers and what to do</summary>
+            <summary className="text-sm font-medium text-info py-1 max-lg:py-2.5">Why, the numbers and what to do</summary>
             <div className="space-y-3 mt-2">
           <p className="text-sm text-ink-muted"><strong className="text-ink-text">Why: </strong>{f.why}</p>
           {f.rows.length > 0 && (

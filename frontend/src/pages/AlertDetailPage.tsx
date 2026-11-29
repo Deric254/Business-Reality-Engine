@@ -17,7 +17,7 @@ const ACTIONS = [
 ];
 const WAITING = { status: "Waiting for your response", color: "#8a5a00", tint: "#fef8e1", clears: false };
 /** Older or automatic states map onto the four answers above. */
-const FAMILY: Record<string, string> = { action_planned: "action_taken", monitoring: "action_taken", false_positive: "dismissed" };
+const FAMILY: Record<string, string> = { acknowledged: "investigating", action_planned: "action_taken", monitoring: "action_taken", false_positive: "dismissed" };
 const answerFor = (state: string) => ACTIONS.find((a) => a.state === (FAMILY[state] ?? state));
 
 function Body({ alertId, tenantId }: { alertId: string; tenantId: string }) {
