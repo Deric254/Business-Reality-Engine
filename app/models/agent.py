@@ -1,8 +1,8 @@
 """What the local agent last told the engine about one system connector (smePro, Imara, Pharmacy ERP)."""
-from datetime import datetime
 from sqlalchemy import Column, DateTime, ForeignKey, Index, JSON, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 
+from app.core.clock import utcnow
 from app.models.core import Base
 
 
@@ -26,6 +26,6 @@ class AgentStatus(Base):
     commands = Column(JSON, nullable=False, default=dict)          # owner's choices: path, scope_id, paused, resync
     discovery = Column(JSON, nullable=False, default=dict)         # "your own system": databases the agent found (names only), the readings proposed, the owner's choice
     confirm_until = Column(DateTime, nullable=True)                # owner confirmed a large removal until then
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     __table_args__ = (Index("ix_agent_status_tenant", "tenant_id"),)

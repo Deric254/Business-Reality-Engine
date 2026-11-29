@@ -66,10 +66,6 @@ def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
 
 
-def _q(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _compact(summary: dict) -> str:
     """The schema as the AI sees it: names clipped, no row data unless the summary carried example values."""
     tables = []
