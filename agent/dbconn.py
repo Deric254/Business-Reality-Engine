@@ -458,7 +458,7 @@ def list_databases(spec: dict, timeout: int = 8) -> list[dict]:
     try:
         if kind == "mysql":
             tables = {r[0]: int(r[1]) for r in c.execute("SELECT table_schema, COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' GROUP BY table_schema").fetchall()}
-            names = [r[0] for r in c.execute("SHOW DATABASES").fetchall()]
+            names = [r[0] for r in c.execute("SELECT schema_name FROM information_schema.schemata ORDER BY 1").fetchall()]
         elif kind == "postgres":
             names = [r[0] for r in c.execute("SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY 1").fetchall()]
             tables = {}
