@@ -44,7 +44,7 @@ function Row({ link, tenantId, isOwner, reload, onOpen, setError, setNotice }: {
       )}
       {link.system === "custom" && link.state === "needs_mapping" && isOwner && <SystemReview tenantId={tenantId} link={link} reload={reload} setError={setError} />}
       {link.state === "needs_confirmation" && isOwner && <button className={primaryCls} disabled={busy} onClick={() => act(() => systemApi.confirm(tenantId, id), "Confirmed. The data is being brought up to date.")}>Confirm the change</button>}
-      {needsHelp && isOwner && link.state === "waiting" && <button className={btnCls} onClick={() => onOpen(link.system)}>Show me the steps</button>}
+      {needsHelp && isOwner && link.state === "waiting" && <button className={btnCls} onClick={() => onOpen(link.key)}>Show me the steps</button>}
       {isOwner && (
         <details className="text-sm">
           <summary className="cursor-pointer text-ink-muted py-2 lg:py-0">Manage</summary>
@@ -63,7 +63,7 @@ function Row({ link, tenantId, isOwner, reload, onOpen, setError, setNotice }: {
               <button className={btnCls} onClick={() => { setEditing(!editing); setPath(st.path_source === "set by hand" ? st.path ?? "" : ""); }}>Set location</button>
               <button className={btnCls} disabled={busy} title="Compares everything with the system and repairs any difference" onClick={() => act(() => systemApi.resync(tenantId, id), "Re-checking everything now.")}>Re-check everything</button>
               <button className={btnCls} disabled={busy} onClick={() => act(() => systemApi.settings(tenantId, id, { paused: !link.paused }))}>{link.paused ? "Resume" : "Pause"}</button>
-              <button className={btnCls} disabled={busy} title="The old code stops working" onClick={() => onOpen(link.system)}>Get a new code</button>
+              <button className={btnCls} disabled={busy} title="The old code stops working" onClick={() => onOpen(link.key)}>Get a new code</button>
               <button className={btnCls} disabled={busy} onClick={() => {
                 if (window.confirm(`Disconnect ${link.label} and delete the ${(link.records ?? 0).toLocaleString("en-US")} records it brought in? This cannot be undone. To only stop it for now, use Pause.`))
                   act(() => systemApi.disconnect(tenantId, id), `Disconnected ${link.label}.`);
@@ -83,6 +83,6 @@ export function SystemRows({ links, tenantId, isOwner, reload, onOpen, setError,
 }) {
   const connected = links.filter((l) => l.connected);
   if (connected.length === 0) return null;
-  return <>{connected.map((l) => <Row key={l.system} link={l} tenantId={tenantId} isOwner={isOwner} reload={reload} onOpen={onOpen} setError={setError} setNotice={setNotice} />)}</>;
+  return <>{connected.map((l) => <Row key={l.key} link={l} tenantId={tenantId} isOwner={isOwner} reload={reload} onOpen={onOpen} setError={setError} setNotice={setNotice} />)}</>;
 }
 

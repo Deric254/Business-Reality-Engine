@@ -1,5 +1,5 @@
 """Server databases through the agent's driver layer. The live tests need a PostgreSQL and a MariaDB/MySQL server to talk to and are
-skipped when DBCONN_TEST_PG / DBCONN_TEST_MYSQL (JSON: {"admin": {...connection...}}) are not set; the rest run anywhere."""
+skipped when DBCONN_TEST_PG / DBCONN_TEST_MYSQL / DBCONN_TEST_MSSQL (JSON: {"admin": {...connection...}}) are not set; the rest run anywhere."""
 import json
 import os
 import sys
@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent"))
 import dbconn as D  # noqa: E402
 
-LIVE = {k: json.loads(os.environ[v]) for k, v in (("postgres", "DBCONN_TEST_PG"), ("mysql", "DBCONN_TEST_MYSQL")) if os.environ.get(v)}
+LIVE = {k: json.loads(os.environ[v]) for k, v in (("postgres", "DBCONN_TEST_PG"), ("mysql", "DBCONN_TEST_MYSQL"), ("mssql", "DBCONN_TEST_MSSQL")) if os.environ.get(v)}
 
 
 def spec(kind, user, password, **over):
@@ -33,6 +33,12 @@ def kind(request):
     if k == "postgres":
         admin.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader")
         admin.execute("GRANT ALL ON ALL TABLES IN SCHEMA public TO writer")
+    elif k == "mssql":                                          # logins `reader` and `writer` exist on the server (see .github/workflows/ci.yml)
+        admin.execute("IF USER_ID('reader') IS NULL CREATE USER reader FOR LOGIN reader")
+        admin.execute("IF USER_ID('writer') IS NULL CREATE USER writer FOR LOGIN writer")
+        admin.execute("GRANT SELECT ON SCHEMA::dbo TO reader")
+        admin.execute("ALTER ROLE db_datawriter ADD MEMBER writer")
+        admin.execute("GRANT SELECT ON SCHEMA::dbo TO writer")
     else:
         admin.execute("FLUSH PRIVILEGES")
     admin.close()
@@ -72,8 +78,12 @@ def test_the_session_cannot_change_data_even_for_a_login_that_could(kind):
     c = D.connect(spec(kind, "writer", "pw2"))
     try:
         assert c.writable() is True
-        with pytest.raises(Exception):
-            c.execute(f"INSERT INTO {c.dialect.quote('supplier_bills')} VALUES (99, '2026-04-01', 1)")
+        insert = f"INSERT INTO {c.dialect.quote('supplier_bills')} VALUES (99, '2026-04-01', 1)"
+        with pytest.raises(D.DbError):                          # the agent's own guard: nothing but a SELECT is ever sent
+            c.execute(insert)
+        if kind != "mssql":                                     # and where the database can open a read-only session, the session itself refuses too
+            with pytest.raises(Exception):
+                c.execute(insert, _own=True)
         assert c.execute(f"SELECT COUNT(*) FROM {c.dialect.quote('supplier_bills')}").fetchone()[0] == 2
     finally:
         c.close()
@@ -163,3 +173,52 @@ def test_listing_databases_names_a_wrong_password_in_plain_words(kind):
     with pytest.raises(D.DbProblem) as e:
         D.list_databases({**reader(kind), "password": "wrong"})
     assert e.value.kind == "login"
+
+
+@pytest.mark.parametrize("sql", [
+    "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t", "DROP TABLE t", "TRUNCATE TABLE t", "EXEC xp_cmdshell 'dir'", "EXECUTE sp_who",
+    "SELECT * INTO copy_of_t FROM t", "SELECT 1; DROP TABLE t", "WITH x AS (SELECT 1 AS a) DELETE FROM t", "SELECT 1 /* hi */; INSERT INTO t VALUES (1)",
+    "  select a from t where a in (select b from u) union select c from d where 1=1; update t set a = 2", "SELECT * FROM OPENROWSET('x', 'y', 'z')", "GRANT ALL ON t TO x", "CREATE TABLE t (a int)",
+])
+def test_a_read_only_connection_refuses_anything_that_could_change_data(sql):
+    assert D.read_only_problem(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT a FROM t", "select a, b from t where c = 'insert into x; drop table y' and d > 3", 'SELECT "update", [delete], `drop` FROM t', "SELECT created_at, last_update, deleted FROM t",
+    "WITH x AS (SELECT 1 AS a) SELECT a FROM x;", "SELECT a -- update this later\nFROM t", "SELECT TOP 5 [a] FROM [dbo].[t] WHERE [b] LIKE 'it''s %'", "SELECT REPLACE(a, 'x', 'y') FROM t",
+])
+def test_ordinary_reads_are_never_refused_even_with_scary_words_in_text_names_or_comments(sql):
+    assert D.read_only_problem(sql) is None
+
+
+def test_the_guard_stands_between_the_agent_and_the_database_on_every_kind():
+    class Raw:
+        sent = []
+        def cursor(self):
+            return self
+        def execute(self, sql, params=()):
+            Raw.sent.append(sql)
+    for kind in ("postgres", "mysql", "mssql", "odbc"):
+        c = D.Conn(Raw(), {"kind": kind}, "qmark")
+        with pytest.raises(D.DbError):
+            c.execute("DELETE FROM sales")
+        with pytest.raises(D.DbError):
+            c.compile_check("UPDATE sales SET a = 1")
+        c.execute("SELECT 1")
+        assert Raw.sent == ["SELECT 1"]
+        Raw.sent.clear()
+        D.Conn(Raw(), {"kind": kind}, "qmark", readonly=False).execute("DELETE FROM sales")      # the owner's own admin connection is not limited
+        assert Raw.sent == ["DELETE FROM sales"]
+        Raw.sent.clear()
+
+
+def test_every_sql_server_statement_the_agent_sends_is_valid_t_sql():
+    sqlglot = pytest.importorskip("sqlglot")
+    for name in ("_TABLES", "_COLUMNS", "_KEYS", "_ESTIMATES"):
+        q = getattr(D, name)["mssql"]
+        sqlglot.parse_one(q[0] if isinstance(q, tuple) else q, read="tsql")
+        assert D.read_only_problem(q[0] if isinstance(q, tuple) else q) is None, name
+    d = D.DIALECTS["mssql"]
+    for stmt in (d.limited("[a]", d.table("dbo", "Sales"), 5, "[a] > 1"), f"SELECT {d.text('[id]')} AS [id] FROM {d.table('dbo', 'odd]name')}"):
+        sqlglot.parse_one(stmt, read="tsql")

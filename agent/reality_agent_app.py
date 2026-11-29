@@ -147,10 +147,10 @@ async function draw(){try{const j=await api("/api/status");
 $("#d_list").innerHTML=Object.entries(j.connections||{}).map(([n,c])=>`<p><small>${esc(n)}: ${esc(c.kind)} ${esc(c.host||"")} ${esc(c.database||"")}</small> <button onclick="rmDb(${esc(JSON.stringify(n)).replace(/&quot;/g,"&#34;")})"><small>Remove</small></button></p>`).join("");
 $("#systems").innerHTML=j.systems.map(s=>`<div class="card"><div class="row"><div><b>${esc(s.label)}</b><br><small>${esc(s.detail||"")}</small>${s.path?`<br><small>${esc(s.path)}</small>`:""}</div>
 <div><span class="dot ${tone(s.state)}"></span>${esc(s.headline)}</div></div>
-${s.state==="not_found"||s.state==="not_this_system"?`<p><small>Not in the usual place? Paste the full path of its database file:</small><br><input type="text" id="p_${esc(s.system)}" placeholder="C:\\\\...\\\\database file"> <button onclick="setPath('${esc(s.system)}')">Use this file</button></p>`:""}
-<p><button onclick="rm('${esc(s.system)}')"><small>Remove from this computer</small></button></p></div>`).join("")}catch(e){}}
-async function setPath(sys){try{await api("/api/path",{system:sys,path:$("#p_"+sys).value.trim()});$("#msg").className="good";$("#msg").textContent="Saved. Checking it now."}catch(e){$("#msg").className="err";$("#msg").textContent=e.message}}
-async function rm(sys){if(!confirm("Stop reading this system on this computer? Its data already in the app stays until you disconnect it there."))return;try{await api("/api/remove",{system:sys});draw()}catch(e){$("#msg").className="err";$("#msg").textContent=e.message}}
+${s.state==="not_found"||s.state==="not_this_system"?`<p><small>Not in the usual place? Paste the full path of its database file:</small><br><input type="text" id="p_${esc(s.connector_id)}" placeholder="C:\\\\...\\\\database file"> <button onclick="setPath('${esc(s.connector_id)}')">Use this file</button></p>`:""}
+<p><button onclick="rm('${esc(s.connector_id)}')"><small>Remove from this computer</small></button></p></div>`).join("")}catch(e){}}
+async function setPath(id){try{await api("/api/path",{connector_id:id,path:$("#p_"+id).value.trim()});$("#msg").className="good";$("#msg").textContent="Saved. Checking it now."}catch(e){$("#msg").className="err";$("#msg").textContent=e.message}}
+async function rm(id){if(!confirm("Stop reading this system on this computer? Its data already in the app stays until you disconnect it there."))return;try{await api("/api/remove",{connector_id:id});draw()}catch(e){$("#msg").className="err";$("#msg").textContent=e.message}}
 $("#f").onsubmit=async e=>{e.preventDefault();$("#go").disabled=true;$("#msg").className="";$("#msg").textContent="Connecting…";
 try{const j=await api("/api/add",{code:$("#code").value.trim()});$("#code").value="";$("#msg").className="good";$("#msg").textContent=j.message;draw()}catch(e){$("#msg").className="err";$("#msg").textContent=e.message}$("#go").disabled=false};
 $("#d").onsubmit=async e=>{e.preventDefault();const odbc=$("#d_kind").value==="odbc";$("#d_go").disabled=true;$("#d_msg").className="";$("#d_msg").textContent="Testing the connection…";
@@ -305,23 +305,23 @@ def build_server(home: Path, runners: list, port: int = PORT, log=print, key: st
                         return self._json(400, {"error": str(e)})
                     R._save_config(str(config_path(home)), cfg)
                     set_startup(True)
-                    labels = [profiles[d["system"]]["label"] for d in S.decode_codes(str(body["code"]))]
+                    labels = [d.get("name") or profiles[d["system"]]["label"] for d in S.decode_codes(str(body["code"]))]
                     label = " and ".join([", ".join(labels[:-1]), labels[-1]] if len(labels) > 1 else labels)
                     log("connected", label)
                     return self._json(200, {"message": f"{label} connected. Looking for {'their' if len(labels) > 1 else 'its'} data…"})
                 if path in ("/api/db/servers", "/api/db/databases", "/api/db/save", "/api/db/remove"):
                     return self._database(path, body)
-                known = {x["system"] for x in cfg.get("systems", [])}
-                system = str(body.get("system", ""))
-                if system not in known:
+                system, cid = str(body.get("system", "")), str(body.get("connector_id") or "")
+                mine = (lambda x: x["connector_id"] == cid) if cid else (lambda x: x["system"] == system)     # one of several systems of the owner's own is named by its connection
+                if not any(mine(x) for x in cfg.get("systems", [])):
                     return self._json(404, {"error": "That system is not connected here."})
                 if path == "/api/path":
                     p = str(body.get("path", "")).strip().strip('"')
                     for x in cfg["systems"]:
-                        if x["system"] == system:
+                        if mine(x):
                             x.pop("path", None) if not p else x.update(path=p)
                 elif path == "/api/remove":
-                    cfg["systems"] = [x for x in cfg["systems"] if x["system"] != system]
+                    cfg["systems"] = [x for x in cfg["systems"] if not mine(x)]
                 else:
                     return self._json(404, {"error": "Not found"})
                 R._save_config(str(config_path(home)), cfg)
@@ -343,16 +343,16 @@ def build_server(home: Path, runners: list, port: int = PORT, log=print, key: st
 
 def status_list(home: Path, runners: list) -> list[dict]:
     profiles = profiles_for(home)
-    live = {r.entry["system"]: r for r in list(runners)}
+    live = {r.entry["connector_id"]: r for r in list(runners)}
     out = []
     for e in read_config(home).get("systems", []):
         p = profiles.get(e["system"])
         if p is None:
             continue
-        r = live.get(e["system"])
+        r = live.get(e["connector_id"])
         st = (r.status if r else {}) or {}
         state = st.get("state") if r and (r.last_heartbeat or st.get("state") == "engine_unreachable") else "starting"
-        out.append({"system": e["system"], "label": p["label"], "state": state,
+        out.append({"system": e["system"], "connector_id": e["connector_id"], "label": e.get("name") or p["label"], "state": state,
                     "headline": "Connected and synced" if state == S.CONNECTED else ("Starting…" if state == "starting" else S.STATE_WORDS.get(state, state).capitalize()),
                     "detail": st.get("detail") if state != "starting" else "Looking for its data…", "path": st.get("path") if state == S.CONNECTED else None})
     return out

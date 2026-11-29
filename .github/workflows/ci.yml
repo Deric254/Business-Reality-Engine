@@ -18,14 +18,26 @@ jobs:
         ports: ["3306:3306"]
         options: >-
           --health-cmd "mysqladmin ping -uroot -pmysql" --health-interval 5s --health-timeout 5s --health-retries 20
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env: {ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Str0ng!Passw0rd"}
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Str0ng!Passw0rd -Q 'SELECT 1'" --health-interval 10s --health-timeout 5s --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/business_reality
       MYSQL_TEST_URL: mysql+pymysql://root:mysql@127.0.0.1:3306/shop
+      # The live connection tests: the agent against a real PostgreSQL, MySQL and SQL Server (skipped on a computer without them).
+      DBCONN_TEST_PG: '{"server":{"host":"127.0.0.1","port":5432,"database":"duka"},"admin":["dbadmin","pgadmin"]}'
+      DBCONN_TEST_MYSQL: '{"server":{"host":"127.0.0.1","port":3306,"database":"duka"},"admin":["admin","mysqladmin"]}'
+      DBCONN_TEST_MSSQL: '{"server":{"host":"127.0.0.1","port":1433,"database":"duka"},"admin":["sa","Str0ng!Passw0rd"]}'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.13", cache: pip}
-      - run: pip install -r requirements.txt pytest httpx aiosmtpd pypdf pip-audit ruff
+      - run: pip install -r requirements.txt pytest httpx aiosmtpd pypdf pip-audit ruff sqlglot pg8000 pymysql python-tds
+      - name: Logins for the live connection tests
+        run: for k in postgres mysql mssql; do python scripts/ci_test_logins.py $k; done
       - run: alembic upgrade head
       - name: Migrations match the models
         run: alembic check

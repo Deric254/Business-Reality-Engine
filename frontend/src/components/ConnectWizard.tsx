@@ -8,7 +8,7 @@ import { Card, Notice, btnCls, inputCls, primaryCls } from "./ui";
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 
-export type Kind = "sheets" | "file" | "woo" | "shopify" | "link" | "webhook" | "database" | "agent" | "sftp" | "email" | "folder";
+export type Kind = "sheets" | "file" | "woo" | "shopify" | "sokofiti" | "link" | "webhook" | "database" | "agent" | "sftp" | "email" | "folder";
 interface Entry { id: Kind; title: string; blurb: string; type: string; group: string; note?: string }
 
 const CATALOG: Entry[] = [
@@ -16,6 +16,7 @@ const CATALOG: Entry[] = [
   { id: "file", title: "Excel or CSV file", blurb: "Upload an export from your till, accounting, an M-Pesa statement or any spreadsheet.", type: "file", group: "Start here" },
   { id: "woo", title: "WooCommerce", blurb: "Online shop orders, pulled automatically.", type: "url", group: "Your shop or system", note: "Ready-made setup; not yet tried against a live store, so use Test first." },
   { id: "shopify", title: "Shopify", blurb: "Orders from your Shopify store.", type: "url", group: "Your shop or system", note: "Ready-made setup; not yet tried against a live store, so use Test first." },
+  { id: "sokofiti", title: "SokoFiti", blurb: "Your SokoFiti sales and what you paid for leads, read with a key you create in SokoFiti.", type: "url", group: "Your shop or system", note: "Only your own shop is read, read-only. Revoke the key in SokoFiti to stop it at any time." },
   { id: "link", title: "Web link or API", blurb: "Any web address that returns CSV, Excel or JSON, with an optional key or login.", type: "url", group: "Your shop or system" },
   { id: "webhook", title: "Live feed from my own system", blurb: "For developers: your system sends each sale or expense to a private link the moment it happens.", type: "webhook", group: "Your shop or system" },
   { id: "database", title: "Database", blurb: "Read-only query against PostgreSQL, MySQL, SQL Server, Oracle or ODBC.", type: "database", group: "Your shop or system" },
@@ -137,17 +138,24 @@ export function ConnectWizard({ tenantId, onClose, onDone, kinds, heading }: { t
 
   useEffect(() => { if (kind === "database") connectorApi.dbTypes(tenantId).then(setDbTypes).catch(() => setDbTypes([])); }, [kind, tenantId]);
 
+  /** What SokoFiti gives BRE: items sold are sales; lead fees actually paid are costs. Held or released fees never count. */
+  const sokoPreset = (what: string) => what === "costs"
+    ? { soko_what: "costs", entity: "expense", event_type: "expense.created", timestamp_col: "settled_at", amount_col: "fee", entity_id_col: "id" }
+    : { soko_what: "sales", entity: "sale", event_type: "sale.created", timestamp_col: "sold_at", amount_col: "price", entity_id_col: "id" };
+
   function pick(k: Kind) {
     setKind(k); setErr(null); setInfo(null); setFile(null);
     setName(CATALOG.find((c) => c.id === k)?.title ?? "");
     if (k === "woo") setF((p) => ({ ...p, auth_type: "basic", paginate: "page", page_size: "100", timestamp_col: "date_created", amount_col: "total", currency_col: "currency", entity_id_col: "id", customer_id_col: "billing.email" }));
+    if (k === "sokofiti") setF((p) => ({ ...p, auth_type: "bearer", json_path: "items", paginate: "cursor", ...sokoPreset("sales") }));
     if (k === "shopify") setF((p) => ({ ...p, auth_type: "header", auth_header_name: "X-Shopify-Access-Token", json_path: "orders", timestamp_col: "created_at", amount_col: "total_price", currency_col: "currency", entity_id_col: "id", customer_id_col: "customer.email" }));
   }
 
   /** The config pieces that are about reaching the source (not the column mapping). */
   function sourceConfig(): Record<string, unknown> {
     const num = (k: string) => (f[k] ? Number(f[k]) : undefined);
-    if (kind === "sheets" || kind === "link") return { url: f.url, auth_type: f.auth_type || "none", ...(f.auth_type === "bearer" || f.auth_type === "header" ? { password: f.secret } : {}), ...(f.auth_type === "header" ? { auth_header_name: f.auth_header_name } : {}), ...(f.auth_type === "basic" ? { username: f.username, password: f.secret } : {}), ...(f.json_path ? { json_path: f.json_path } : {}), ...(f.paginate === "page" ? { paginate: "page" } : {}) };
+    if (kind === "sheets" || kind === "link") return { url: f.url, auth_type: f.auth_type || "none", ...(f.auth_type === "bearer" || f.auth_type === "header" ? { password: f.secret } : {}), ...(f.auth_type === "header" ? { auth_header_name: f.auth_header_name } : {}), ...(f.auth_type === "basic" ? { username: f.username, password: f.secret } : {}), ...(f.json_path ? { json_path: f.json_path } : {}), ...(f.paginate === "page" || f.paginate === "cursor" ? { paginate: f.paginate } : {}) };
+    if (kind === "sokofiti") return { url: `${(f.store ?? "").trim().replace(/\/+$/, "")}${f.soko_what === "costs" ? "/v1/export/leads?status=captured" : "/v1/export/listings?status=sold"}`, auth_type: "bearer", password: f.secret, json_path: "items", paginate: "cursor" };
     if (kind === "woo") return { url: `${(f.store ?? "").replace(/\/+$/, "")}/wp-json/wc/v3/orders?status=completed`, auth_type: "basic", username: f.username, password: f.secret, paginate: "page", page_size: 100 };
     if (kind === "shopify") return { url: `https://${(f.store ?? "").replace(/^https?:\/\//, "").replace(/\/+$/, "")}/admin/api/2024-10/orders.json?status=any&limit=250`, auth_type: "header", auth_header_name: "X-Shopify-Access-Token", password: f.secret, json_path: "orders" };
     if (kind === "database") return { db_type: f.db_type, host: f.host ?? "", port: num("port") ?? null, database: f.database ?? "", username: f.username ?? "", password: f.secret ?? "", query: f.query ?? "" };
@@ -165,12 +173,13 @@ export function ConnectWizard({ tenantId, onClose, onDone, kinds, heading }: { t
     return out;
   };
 
-  const canInspect = kind === "sheets" || kind === "link" || kind === "woo" || kind === "shopify" || kind === "file";
+  const isPreset = kind === "woo" || kind === "shopify" || kind === "sokofiti";   // these already know their columns
+  const canInspect = kind === "sheets" || kind === "link" || kind === "woo" || kind === "shopify" || kind === "sokofiti" || kind === "file";
   const mapped = !canInspect || info != null;
   // Before a file or link is connected it must be dated, and a list with no money in it is not something to connect.
   const hasMoney = ["amount_col", "amount_in_col", "amount_out_col", "price_col"].some((k) => f[k]);
   const dated = Boolean(f.timestamp_col) || (f.date_mode === "day" && Boolean(f.default_date));
-  const holdUp = canInspect && info != null && kind !== "woo" && kind !== "shopify"
+  const holdUp = canInspect && info != null && !isPreset
     ? (!dated ? "Say when these happened, above, to continue." : !hasMoney && !f.timestamp_col ? "Pick the column that holds the money first, or connect something else." : null)
     : null;
 
@@ -185,8 +194,8 @@ export function ConnectWizard({ tenantId, onClose, onDone, kinds, heading }: { t
       const sug = res.suggested_mapping;
       setF((p) => {
         const next = { ...p };
-        for (const [k, v] of Object.entries(sug)) if (kind !== "woo" && kind !== "shopify" || !p[k]) next[k] = v;
-        if (kind !== "woo" && kind !== "shopify") {            // a new file starts afresh: nothing left over from the last one decides how this one is dated
+        for (const [k, v] of Object.entries(sug)) if (!isPreset || !p[k]) next[k] = v;
+        if (!isPreset) {            // a new file starts afresh: nothing left over from the last one decides how this one is dated
           next.date_mode = "";
           if (!sug.timestamp_col) { next.timestamp_col = ""; next.default_date = ""; }
         }
@@ -281,7 +290,7 @@ export function ConnectWizard({ tenantId, onClose, onDone, kinds, heading }: { t
                   {f.auth_type !== "none" && <Field label={f.auth_type === "basic" ? "Password" : "Key"} type="password" value={f.secret ?? ""} onChange={(v) => set("secret", v)} required auto="new-password" />}
                   <Field label="Where the list is in the response (JSON only)" value={f.json_path ?? ""} onChange={(v) => set("json_path", v)} placeholder="orders" help="Leave empty if the response is the list itself." />
                   <label className="block text-sm text-ink-muted">Paging
-                    <select className={`${inputCls} mt-1`} value={f.paginate ?? ""} onChange={(e) => set("paginate", e.target.value)}><option value="">One request</option><option value="page">Keep fetching pages (?page=1, 2, 3…)</option></select></label>
+                    <select className={`${inputCls} mt-1`} value={f.paginate ?? ""} onChange={(e) => set("paginate", e.target.value)}><option value="">One request</option><option value="page">Keep fetching pages (?page=1, 2, 3…)</option><option value="cursor">Follow the next-page cursor (e.g. SokoFiti; needs the list name above)</option></select></label>
                 </div>
               )}
             </>
@@ -295,6 +304,14 @@ export function ConnectWizard({ tenantId, onClose, onDone, kinds, heading }: { t
           {kind === "shopify" && (<div className="grid sm:grid-cols-2 gap-3">
             <Field label="Store domain" value={f.store ?? ""} onChange={(v) => { set("store", v); setInfo(null); }} required placeholder="myshop.myshopify.com" />
             <Field label="Admin API access token" type="password" value={f.secret ?? ""} onChange={(v) => { set("secret", v); setInfo(null); }} required auto="new-password" help="Create a custom app with read_orders access." />
+          </div>)}
+          {kind === "sokofiti" && (<div className="grid sm:grid-cols-2 gap-3">
+            <Field label="SokoFiti address" value={f.store ?? ""} onChange={(v) => { set("store", v); setInfo(null); }} required placeholder="https://api.sokofiti.com" />
+            <Field label="Your SokoFiti key" type="password" value={f.secret ?? ""} onChange={(v) => { set("secret", v); setInfo(null); }} required auto="new-password" help="In SokoFiti, create a key under your shop settings. It starts with sfk_." />
+            <label className="block text-sm sm:col-span-2">What to bring in
+              <select className={`${inputCls} mt-1`} value={f.soko_what ?? "sales"} onChange={(e) => { setF((p) => ({ ...p, ...sokoPreset(e.target.value) })); setInfo(null); }}>
+                <option value="sales">Items I sold (as sales)</option><option value="costs">Lead fees I paid (as costs)</option></select>
+              <span className="block text-xs text-slate-500 mt-1">Connect it twice to bring in both. Only sold items and paid lead fees are counted; drafts, held or released fees never are.</span></label>
           </div>)}
           {kind === "file" && (
             <div className="space-y-2">

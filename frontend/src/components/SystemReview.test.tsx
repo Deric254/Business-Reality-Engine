@@ -16,7 +16,7 @@ const FOUND = { path: PATH, size: 100000, modified: 1, error: null, tables: [
 ] };
 const PROPOSAL = { business: { kind: "Hardware shop", description: "Sells goods." }, currency: "KES", notes: [], used_ai: true,
   tables: [{ table: "tbl_sales", role: "sale", id: "sale_no", date: "sale_date", amount: "grand_total", reason: "One sale per row." }] };
-const link = { system: "custom", label: "Your own system", what: "", connected: true, connector_id: "c1", state: "needs_mapping" } as never;
+const link = { system: "custom", key: "custom", label: "Your own system", what: "", connected: true, connector_id: "c1", state: "needs_mapping" } as never;
 const show = () => render(<SystemReview tenantId="t1" link={link} reload={vi.fn()} setError={vi.fn()} />);
 
 beforeEach(() => {

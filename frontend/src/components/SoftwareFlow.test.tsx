@@ -9,7 +9,7 @@ vi.mock("../api/client", async (original) => ({ ...(await original<typeof import
 import { SoftwareFlow } from "./SoftwareFlow";
 
 const sys = (system: string, label: string, extra: Record<string, unknown> = {}) =>
-  ({ system, label, what: `${label} on your computer`, connected: false, connector_id: null, state: "waiting", detail: null, checking: false, paused: false, download_url: null, status: {}, last_pass: null, ...extra });
+  ({ system, key: system, label, what: `${label} on your computer`, connected: false, connector_id: null, state: "waiting", detail: null, checking: false, paused: false, download_url: null, status: {}, last_pass: null, ...extra });
 const NONE = [sys("smepro", "smePro"), sys("imara", "Imara"), sys("pharmacy", "Pharmacy ERP")];
 const WAITING = [sys("smepro", "smePro", { connected: true, connector_id: "c1", state: "waiting", download_url: "https://example.com/RealityAgent.exe" }), ...NONE.slice(1)];
 const DONE = [sys("smepro", "smePro", { connected: true, connector_id: "c1", state: "connected", last_pass: { rows: { sale: 1204 } } }), ...NONE.slice(1)];
@@ -41,6 +41,15 @@ describe("Software flow", () => {
     expect(screen.getByRole("link", { name: /Download the helper app/ })).toHaveAttribute("href", "https://example.com/RealityAgent.exe");
     expect(screen.getByText("Waiting for the helper app")).toBeInTheDocument();
     expect(screen.getByText(/open the helper app and paste your code/)).toBeInTheDocument();
+  });
+
+  it("lets a business that already has a system of its own add another, and leaves the connected one alone", async () => {
+    const own = sys("custom", "Your own system", { connected: true, connector_id: "c9", state: "connected" });
+    api.list.mockResolvedValueOnce([own, sys("custom", "Another system of your own", { key: "custom:new" })]).mockResolvedValue([own, sys("custom", "Your own system (2)", { key: "custom:c10", connected: true, connector_id: "c10", state: "waiting" })]);
+    renderFlow();
+    expect(await screen.findByRole("checkbox", { name: "Your own system" })).toBeDisabled();
+    await pick("Another system of your own");
+    expect(api.connect).toHaveBeenCalledWith("t1", ["custom:new"]);
   });
 
   it("always shows the download button, and says so when the newest version is still being prepared", async () => {

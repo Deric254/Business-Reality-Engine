@@ -20,7 +20,7 @@ from app.core.alert_engine import ACTIVE
 from app.core.detection import _by_dimension, _sum_metric, dimension_movers
 from app.core.forecasting import forecast_days, forecast_next_period, forecast_threshold_crossing
 from app.models.alerts import Alert
-from app.models.core import BusinessEvent, ResolvedEntity
+from app.models.core import BusinessEvent, ResolvedEntity, Tenant
 
 _UNITS = {"day": 1, "week": 7, "month": 30, "quarter": 90, "year": 365}
 SUGGESTIONS = [
@@ -227,12 +227,19 @@ def _data_health(db, tenant_id, q, days, label, now):
 def _cash(db, tenant_id, q, days, label, now):
     """How long a balance the owner states would last at the recent sales-minus-expenses trend. BRE is never told the real balance, so it asks for it in the question."""
     m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", q)
-    if not m:
-        return {"answer": "Tell me your current cash balance in the question, for example: how long will my cash last, I have 50000. I do not see your bank or till balance, so I need it from you.",
+    stated = db.get(Tenant, tenant_id)
+    kept = stated.cash_balance if stated is not None and stated.cash_balance is not None else None
+    if not m and kept is None:
+        return {"answer": "Tell me your current cash balance in the question, for example: how long will my cash last, I have 50000. I do not see your bank or till balance, so I need it from you. "
+                          "You can also save it in Settings, and I will use that.",
                 "evidence": {"needs": "current_balance"}}
-    balance = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
+    balance = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1) if m else float(kept)
     f = forecast_threshold_crossing(db, tenant_id, balance, 0.0, now=now)
-    head = f"With {_money(balance)} in hand, and recent sales minus expenses running at about {_money(f.current_daily_run_rate)} a day"
+    told = ""
+    if not m:                                                                    # the balance the owner saved: say so, and say when it is getting old
+        age = max((now - stated.cash_balance_at).days, 0) if stated.cash_balance_at else None
+        told = f" (the balance you saved{f' {age} days ago' if age else ' today'}{'; it may be out of date, so update it in Settings' if age is not None and age >= 14 else ''})"
+    head = f"With {_money(balance)} in hand{told}, and recent sales minus expenses running at about {_money(f.current_daily_run_rate)} a day"
     if f.days_to_threshold:
         tail = f", the money could run out within {f.days_to_threshold} days (around {f.projected_date})."
     else:

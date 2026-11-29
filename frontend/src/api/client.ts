@@ -484,7 +484,7 @@ async function requestVoid(path: string, method: string): Promise<void> {
 }
 
 // ---- tenant settings ----
-export interface TenantSettings { id: string; name: string; timezone: string; base_currency: string; country: string | null; language: string; area: string | null; share_alerts_with_advisor: boolean }
+export interface TenantSettings { id: string; name: string; timezone: string; base_currency: string; country: string | null; language: string; area: string | null; share_alerts_with_advisor: boolean; cash_balance: number | null; cash_balance_at: string | null }
 export const tenantApi = {
   me: () => request<TenantSettings>("/api/tenants/me"),
   update: (patch: Partial<Omit<TenantSettings, "id">>) => request<TenantSettings>("/api/tenants/me", { method: "PATCH", ...json(patch) }),
@@ -552,7 +552,7 @@ export const demoApi = {
 };
 
 export type SystemLink = {
-  system: string; label: string; what: string; connected: boolean; download_url?: string | null; download_ready?: boolean; connector_id?: string;
+  system: string; key: string; label: string; what: string; connected: boolean; download_url?: string | null; download_ready?: boolean; connector_id?: string;
   state?: string; headline?: string; detail?: string | null; notice?: string | null; is_active?: boolean; paused?: boolean; checking?: boolean;
   last_seen_at?: string | null; last_synced_at?: string | null; in_sync?: boolean; records?: number;
   status?: { path?: string; path_source?: string; searched?: string[]; candidates?: string[]; scopes?: { id: string; name: string }[]; scope_id?: string | null; scope_name?: string | null; schema_version?: string | null };

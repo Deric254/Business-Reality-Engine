@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from fastapi import HTTPException
 
 from app.connectors import url_connector as uc
 from app.connectors.inspect import suggest_mapping
@@ -21,6 +22,9 @@ ORDERS = [{"id": i, "date_created": f"2026-01-{(i % 9) + 1:02d}T10:00:00", "tota
 
 
 SHEET = {"csv": "", "json": "[]"}
+SOKO_KEYS = {"sfk_alice": "alice", "sfk_bob": "bob"}
+SOKO_ITEMS = {"alice": [{"id": f"a{i}", "title": f"Alice item {i}", "price_cents": 1000 + i, "status": "published", "updated_at": f"2026-11-0{i}T08:00:00Z"} for i in range(1, 6)],
+              "bob": [{"id": "b1", "title": "Bob chair", "price_cents": 2500, "status": "sold", "updated_at": "2026-11-02T08:00:00Z"}]}
 
 
 class _H(BaseHTTPRequestHandler):
@@ -44,6 +48,17 @@ class _H(BaseHTTPRequestHandler):
             page, per = int(q.get("page", ["1"])[0]), int(q.get("per_page", ["100"])[0])
             chunk = ORDERS[(page - 1) * per: page * per]
             body, ct = json.dumps({"orders": chunk}).encode(), "application/json"
+        elif u.path in ("/v1/export/listings", "/loops"):   # a SokoFiti-style API: per-seller bearer key, cursor paging, 2 rows a page
+            seller = SOKO_KEYS.get((self.headers.get("Authorization") or "").removeprefix("Bearer "))
+            if not seller:
+                self.send_response(401); self.end_headers(); return
+            rows = SOKO_ITEMS[seller]
+            start = int(q["cursor"][0]) if q.get("cursor", [""])[0].isdigit() else 0
+            chunk = rows[start:start + 2]
+            nxt = str(start + 2) if start + 2 < len(rows) else ""
+            if u.path == "/loops":
+                nxt = "same"
+            body, ct = json.dumps({"feed": "seller.listings", "items": chunk, "next_cursor": nxt}).encode(), "application/json"
         elif u.path == "/ignores-paging":
             body, ct = json.dumps(ORDERS[:3]).encode(), "application/json"
         elif u.path == "/redir":
@@ -260,3 +275,60 @@ def test_dashboard_numbers_refresh_right_after_new_data(client):
     csv_now = f"Date,Total (KES)\n{dt.datetime.utcnow() - dt.timedelta(days=1):%Y-%m-%d %H:%M},500\n"
     assert client.post(f"/api/connectors/{cid}/upload", data={"tenant_id": t}, files={"file": ("s.csv", csv_now.encode(), "text/csv")}, headers=h).status_code == 200
     assert client.get(f"/api/questions/kpis?tenant_id={t}&period_days=30", headers=h).json()["revenue"]["current"] == 500
+
+
+def _soko(server, key, **extra):
+    """A connector config as it is stored: the key encrypted. (Through the API the server encrypts it.)"""
+    from app.core.secrets import encrypt_config_secrets
+    return encrypt_config_secrets({"url": f"{server}/v1/export/listings", "auth_type": "bearer", "password": key, "json_path": "items", "paginate": "cursor", **extra})
+
+
+def test_cursor_paging_reads_every_page_of_a_sellers_own_data(server):
+    df = uc.fetch_dataframe(_soko(server, "sfk_alice"))
+    assert list(df["id"]) == ["a1", "a2", "a3", "a4", "a5"]          # 2 + 2 + 1
+
+
+def test_each_sellers_key_gives_that_seller_a_different_view(server):
+    alice, bob = uc.fetch_dataframe(_soko(server, "sfk_alice")), uc.fetch_dataframe(_soko(server, "sfk_bob"))
+    assert len(alice) == 5 and list(bob["id"]) == ["b1"]
+    assert not set(alice["id"]) & set(bob["id"])
+
+
+def test_a_wrong_seller_key_is_refused_clearly(server):
+    with pytest.raises(HTTPException) as e:
+        uc.fetch_dataframe(_soko(server, "sfk_nobody"))
+    assert e.value.status_code == 502 and "refused access" in e.value.detail
+
+
+def test_a_cursor_that_never_advances_stops_instead_of_looping(server):
+    from app.core.secrets import encrypt_config_secrets
+    df = uc.fetch_dataframe(encrypt_config_secrets({"url": f"{server}/loops", "auth_type": "bearer", "password": "sfk_alice", "json_path": "items", "paginate": "cursor"}))
+    assert len(df) <= 4
+
+
+def test_a_preview_reads_one_page_and_a_real_sync_never_silently_truncates(server, monkeypatch):
+    assert len(uc.fetch_dataframe(_soko(server, "sfk_alice"), max_pages=1)) == 2
+    monkeypatch.setattr(uc, "MAX_CURSOR_PAGES", 2)
+    with pytest.raises(HTTPException) as e:
+        uc.fetch_dataframe(_soko(server, "sfk_alice"))
+    assert e.value.status_code == 400 and "more than 2 pages" in e.value.detail
+
+
+def test_cursor_settings_are_checked(server):
+    for bad in ({"json_path": ""}, {"cursor_param": "a&b=c"}, {"paginate": "sideways"}):
+        with pytest.raises(HTTPException) as e:
+            uc.fetch_dataframe(_soko(server, "sfk_alice", **bad))
+        assert e.value.status_code == 400
+
+
+def test_soko_key_is_stored_encrypted_and_never_shown_and_syncs(client, server, db):
+    t, h = make_owner(client, "soko1")
+    cfg = {**_soko(server, "sfk_alice"), "password": "sfk_alice", "timestamp_col": "updated_at", "amount_col": "price_cents", "entity_id_col": "id", "entity": "sale", "event_type": "sale.created"}
+    c = mk(client, t, h, connector_type="url", config=cfg).json()
+    from app.models.core import Connector
+    assert db.get(Connector, c["id"]).config["password"].startswith("gAAAA")
+    assert "sfk_alice" not in json.dumps(client.get(f"/api/connectors/{c['id']}?tenant_id={t}", headers=h).json())
+    res = client.post(f"/api/connectors/{c['id']}/sync-url?tenant_id={t}", headers=h).json()
+    assert res["rows_fetched"] == 5 and res["new_rows"] == 5
+    again = client.post(f"/api/connectors/{c['id']}/sync-url?tenant_id={t}", headers=h).json()
+    assert again["new_rows"] == 0                                     # syncing twice never double-counts

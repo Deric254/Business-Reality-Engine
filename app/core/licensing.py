@@ -43,7 +43,7 @@ def enforced() -> bool:
 
 def grace_days() -> int:
     """Days a paying business may run past the end of its paid period (or past activation, if it has never paid)
-    before access stops. LICENCE_GRACE_DAYS overrides the default of 7; 0 means no grace."""
+    before access stops. LICENCE_GRACE_DAYS overrides the default of 5; 0 means no grace."""
     try:
         return max(0, min(365, int(os.environ.get("LICENCE_GRACE_DAYS", DEFAULT_GRACE_DAYS))))
     except ValueError:

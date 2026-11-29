@@ -25,6 +25,7 @@ from app.core.secrets import decrypt_config_secrets
 TIMEOUT = httpx.Timeout(25.0, connect=10.0)
 MAX_REDIRECTS = 4
 MAX_PAGES = 25
+MAX_CURSOR_PAGES = 100            # cursor-paged APIs (SokoFiti and similar) send a fixed page size, so allow more pages
 AUTH_TYPES = {"none", "bearer", "header", "basic"}
 
 _GSHEET = re.compile(r"https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -155,13 +156,27 @@ def fetch_dataframe(config: dict, *, max_pages: Optional[int] = None):
     headers, basic = _auth(cfg)
     fmt = (cfg.get("format") or "auto").lower()
     json_path = (cfg.get("json_path") or "").strip()
-    paginate = (cfg.get("paginate") or "none") == "page"
-    pages = min(int(max_pages or cfg.get("max_pages") or 10), MAX_PAGES) if paginate else 1
+    mode = cfg.get("paginate") or "none"
+    if mode not in ("none", "page", "cursor"):
+        raise HTTPException(400, "paginate must be none, page or cursor")
+    cursor_mode, paginate = mode == "cursor", mode in ("page", "cursor")
+    cursor_param = (cfg.get("cursor_param") or "cursor").strip()
+    cursor_path = (cfg.get("cursor_path") or "next_cursor").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,30}", cursor_param):
+        raise HTTPException(400, "The cursor name may only contain letters, digits and underscores")
+    if cursor_mode and not json_path:
+        raise HTTPException(400, "Cursor paging needs json_path (where the list of records is in the answer)")
+    limit = MAX_CURSOR_PAGES if cursor_mode else MAX_PAGES
+    pages = min(int(max_pages or cfg.get("max_pages") or (limit if cursor_mode else 10)), limit) if paginate else 1
     per_page = int(cfg.get("page_size") or 100)
+    cursor, last_cursor = "", None
 
     frames, seen_first = [], None
     for page in range(1, pages + 1):
-        target = _with_param(url, page=page, per_page=per_page) if paginate else url
+        if cursor_mode:
+            target = _with_param(url, **{cursor_param: cursor}) if cursor else url
+        else:
+            target = _with_param(url, page=page, per_page=per_page) if paginate else url
         content, ctype = _get(target, headers, basic)
         ext = _guess_ext(target, ctype, content, fmt)
         if ext == ".json" and json_path:
@@ -170,6 +185,12 @@ def fetch_dataframe(config: dict, *, max_pages: Optional[int] = None):
             except Exception:
                 raise HTTPException(400, "The source did not return valid JSON")
             sub = _dig(doc, json_path)
+            if cursor_mode:
+                try:
+                    nxt = _dig(doc, cursor_path)
+                except HTTPException:
+                    nxt = ""
+                cursor = nxt if isinstance(nxt, str) else ""
             if not isinstance(sub, list):
                 raise HTTPException(400, f"'{json_path}' in the response is not a list of records")
             if not sub:
@@ -187,6 +208,15 @@ def fetch_dataframe(config: dict, *, max_pages: Optional[int] = None):
             break                                          # the API ignores `page`: stop instead of repeating page 1
         seen_first = first
         frames.append(df)
+        if cursor_mode:
+            if not cursor:
+                break                                      # no next cursor: that was the last page
+            if cursor == last_cursor:
+                break                                      # the API keeps giving the same cursor: stop instead of looping
+            last_cursor = cursor
+            if page == pages and not max_pages:         # a preview (max_pages given) may stop early; a real sync may not
+                raise HTTPException(400, f"The source has more than {pages} pages of records; connect a narrower view or ask for a larger limit")
+            continue
         if not paginate or len(df) < per_page:
             break
     if not frames:

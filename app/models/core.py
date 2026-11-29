@@ -51,6 +51,10 @@ class Tenant(Base):
     data_version = Column(Integer, nullable=False, default=0, server_default="0")
     # The business's own switch, off unless the owner turns it on: lets the person who set them up hear about their serious alerts. See app/api/advisor_feed.py.
     share_alerts_with_advisor = Column(Boolean, nullable=False, default=False, server_default="false")
+    # What the owner says they have in hand (till, bank, mobile money) and the day they said it. BRE cannot see this balance itself, so it is
+    # only ever what the owner stated; "how long will my cash last" uses it instead of asking each time.
+    cash_balance = Column(Numeric(18, 2), nullable=True)
+    cash_balance_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
 

@@ -20,7 +20,7 @@ export function SoftwareFlow({ tenantId, start, onClose, onChanged }: { tenantId
   const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const mine = links.filter((l) => picked.includes(l.system));
+  const mine = links.filter((l) => picked.includes(l.key));
 
   async function getCode() {
     setBusy(true); setProblem(null);
@@ -44,8 +44,8 @@ export function SoftwareFlow({ tenantId, start, onClose, onChanged }: { tenantId
         {(err || problem) && <p role="alert" className="text-sm text-critical">{problem ?? err}</p>}
         <div className="grid sm:grid-cols-2 gap-3">
           {links.map((l) => (
-            <label key={l.system} className={`text-left border rounded-xl p-4 bg-panel flex gap-3 items-start ${l.connected ? "opacity-70" : "cursor-pointer hover:border-info"} ${picked.includes(l.system) ? "border-info bg-info-soft/40" : "border-border"}`}>
-              <input type="checkbox" className="mt-1" checked={picked.includes(l.system)} disabled={l.connected} onChange={() => toggle(l.system)} aria-label={l.label} />
+            <label key={l.key} className={`text-left border rounded-xl p-4 bg-panel flex gap-3 items-start ${l.connected ? "opacity-70" : "cursor-pointer hover:border-info"} ${picked.includes(l.key) ? "border-info bg-info-soft/40" : "border-border"}`}>
+              <input type="checkbox" className="mt-1" checked={picked.includes(l.key)} disabled={l.connected} onChange={() => toggle(l.key)} aria-label={l.label} />
               <span>
                 <span className="font-semibold block">{l.label}{l.connected && <span className="text-xs font-medium ml-2" style={{ color: TONE_COLOR.good }}>✓ Connected</span>}</span>
                 <span className="text-sm text-ink-muted block mt-1">{l.what}</span>
@@ -108,7 +108,7 @@ export function SoftwareFlow({ tenantId, start, onClose, onChanged }: { tenantId
               const plain = describeSystem(l);
               const st = l.status ?? {};
               return (
-                <div key={l.system} className="space-y-2">
+                <div key={l.key} className="space-y-2">
                   <Live tone={plain.tone} title={mine.length > 1 ? `${l.label}: ${plain.title}` : plain.title}>
                     <p>{plain.todo}</p>
                     {l.detail && l.state !== "waiting" && <p className="text-xs">Details: {l.detail}</p>}

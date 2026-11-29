@@ -114,6 +114,38 @@ def convert_placeholders(sql: str, style: str) -> str:
     return "".join(out)
 
 
+# ---- the read-only guard ----------------------------------------------------------------------------------------------
+
+def more_than_one_statement(sql: str) -> bool:
+    """A semicolon outside quotes ends a statement; anything after it would be a second one (server drivers run them all)."""
+    quote = None
+    for i, ch in enumerate(sql):
+        if quote:
+            quote = None if (ch == quote or (quote == "[" and ch == "]")) else quote
+        elif ch in "'\"`[":
+            quote = ch
+        elif ch == ";":
+            return bool(sql[i + 1:].strip())
+    return False
+
+
+_QUOTED_OR_COMMENT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|--[^\n]*|/\*.*?\*/", re.S)
+_CHANGES_DATA = re.compile(r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|exec|execute|into|dbcc|bulk|shutdown|openrowset|opendatasource|openquery|xp_\w+)\b", re.I)
+
+
+def read_only_problem(sql: str) -> str | None:
+    """Why this statement may not be run by a read-only connection, or None. Databases that cannot open a read-only session (SQL Server,
+    Access) rely on this alone: one SELECT, nothing in it that writes, creates, runs a procedure or copies into a new table."""
+    if not re.match(r"^\s*(select|with)\b", sql, re.I):
+        return "Only a SELECT can be run: this connection only reads."
+    if more_than_one_statement(sql):
+        return "Only one statement can be run at a time."
+    word = _CHANGES_DATA.search(_QUOTED_OR_COMMENT.sub(" ", sql))
+    if word:
+        return f"This connection only reads, so a statement using '{word.group(1).upper()}' is refused."
+    return None
+
+
 # ---- connecting -------------------------------------------------------------------------------------------------------
 
 def _need(module: str, pip: str, why: str):
@@ -139,10 +171,16 @@ def _classify(spec: dict, e: Exception) -> DbProblem:
 class Conn:
     """A read-only connection to a server database, shaped like the sqlite3 connection the agent already works with."""
 
-    def __init__(self, raw, spec: dict, style: str):
-        self.raw, self.spec, self.style, self.dialect = raw, spec, style, dialect_for(spec)
+    def __init__(self, raw, spec: dict, style: str, readonly: bool = True):
+        self.raw, self.spec, self.style, self.dialect, self.readonly = raw, spec, style, dialect_for(spec), readonly
 
-    def execute(self, sql: str, params=()):
+    def execute(self, sql: str, params=(), *, _own: bool = False):
+        """Runs a statement. A read-only connection refuses anything but a plain SELECT; `_own` is for the few statements this module
+        itself sends (opening a snapshot, asking the database to check a statement) and is never set for text that came from elsewhere."""
+        if self.readonly and not _own:
+            why = read_only_problem(sql)
+            if why:
+                raise DbError(why)
         try:
             cur = self.raw.cursor()
             cur.execute(convert_placeholders(sql, self.style), tuple(params.values()) if isinstance(params, dict) else tuple(params))
@@ -154,11 +192,11 @@ class Conn:
         """One snapshot for a whole pass, where the database offers one: what is read is then consistent even while the system is writing."""
         stmt = {"postgres": "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "mysql": "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"}.get(self.spec["kind"])
         if stmt:
-            self.execute(stmt)
+            self.execute(stmt, _own=True)
 
     def end(self) -> None:
         if self.spec["kind"] in ("postgres", "mysql"):
-            self.execute("ROLLBACK")
+            self.execute("ROLLBACK", _own=True)
 
     def table_names(self) -> set[str]:
         if self.spec["kind"] == "odbc":
@@ -179,10 +217,13 @@ class Conn:
     def compile_check(self, sql: str, params=()) -> None:
         """Raises if the statement does not compile against the real schema, without running it."""
         kind = self.spec["kind"]
+        why = read_only_problem(sql) if self.readonly else None
+        if why:
+            raise DbError(why)
         if kind == "mssql":
-            self.execute("EXEC sp_describe_first_result_set @tsql = ?", (sql,)).fetchall()
+            self.execute("EXEC sp_describe_first_result_set @tsql = ?", (sql,), _own=True).fetchall()
         elif kind in ("postgres", "mysql"):
-            self.execute("EXPLAIN " + sql, params).fetchall()
+            self.execute("EXPLAIN " + sql, params, _own=True).fetchall()
         else:
             cur = self.execute(f"SELECT * FROM ({sql}) AS probe WHERE 1 = 0") if self.dialect.name == "ansi" else self.execute(sql)
             cur.fetchmany(1)
@@ -194,7 +235,7 @@ class Conn:
             if kind == "postgres":
                 return bool(self.execute("SELECT has_database_privilege(current_user, current_database(), 'CREATE') OR EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE grantee = current_user AND privilege_type IN ('INSERT','UPDATE','DELETE')) OR (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)").fetchone()[0])
             if kind == "mysql":
-                grants = " ".join(str(r[0]) for r in self.execute("SHOW GRANTS").fetchall()).upper()
+                grants = " ".join(str(r[0]) for r in self.execute("SHOW GRANTS", _own=True).fetchall()).upper()
                 return bool(re.search(r"\b(ALL PRIVILEGES|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\b", grants))
             if kind == "mssql":
                 return bool(self.execute("SELECT CASE WHEN IS_MEMBER('db_owner') = 1 OR IS_MEMBER('db_datawriter') = 1 OR IS_SRVROLEMEMBER('sysadmin') = 1 THEN 1 ELSE 0 END").fetchone()[0])
@@ -217,26 +258,26 @@ def connect(spec: dict, timeout: int = 10, readonly: bool = True) -> Conn:
             raw = pg.connect(user=spec.get("user"), password=spec.get("password"), host=host, port=int(spec.get("port") or 5432), database=spec.get("database"),
                              timeout=timeout, ssl_context=True if ssl else None)
             raw.autocommit = True
-            c = Conn(raw, spec, "format")
+            c = Conn(raw, spec, "format", readonly)
             if readonly:
-                c.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-            c.execute("SET statement_timeout = 300000")
+                c.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY", _own=True)
+            c.execute("SET statement_timeout = 300000", _own=True)
         elif kind == "mysql":
             my = _need("pymysql", "pymysql", "MySQL")
             raw = my.connect(user=spec.get("user"), password=spec.get("password"), host=host, port=int(spec.get("port") or 3306), database=spec.get("database"),
                              connect_timeout=timeout, read_timeout=300, ssl={} if ssl else None, autocommit=True)
-            c = Conn(raw, spec, "format")
+            c = Conn(raw, spec, "format", readonly)
             if readonly:
-                c.execute("SET SESSION TRANSACTION READ ONLY")
+                c.execute("SET SESSION TRANSACTION READ ONLY", _own=True)
         elif kind == "mssql":
             tds = _need("pytds", "python-tds", "SQL Server")
             raw = tds.connect(server=host, port=int(spec.get("port") or 1433), database=spec.get("database"), user=spec.get("user"), password=spec.get("password"),
                               login_timeout=timeout, timeout=300, autocommit=True, readonly=readonly, cafile=None if not ssl else _cafile(), validate_host=False)
-            c = Conn(raw, spec, "format")
+            c = Conn(raw, spec, "format", readonly)
         elif kind == "odbc":
             odbc = _need("pyodbc", "pyodbc", "This database")
             raw = odbc.connect(spec["connection_string"], timeout=timeout, readonly=readonly, autocommit=True)
-            c = Conn(raw, spec, "qmark")
+            c = Conn(raw, spec, "qmark", readonly)
         else:
             raise DbProblem("unreadable", f"Unknown database type '{kind}'.")
     except DbProblem:

@@ -2,7 +2,7 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-EXPECTED_REVISION = "c4e6a8b0d235"          # the newest alembic revision; a test fails if a migration is added without updating it
+EXPECTED_REVISION = "d5f7a9b1c346"          # the newest alembic revision; a test fails if a migration is added without updating it
 
 
 def status(db: Session) -> dict:

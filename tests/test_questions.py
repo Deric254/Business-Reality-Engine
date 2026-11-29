@@ -176,3 +176,35 @@ def test_cash_question_needs_the_balance_then_projects_from_it():
         assert r["evidence"]["balance"] == 5000.0 and "With " in r["answer"] and "unpaid invoices" in r["answer"]
     finally:
         db.close()
+
+
+def test_a_saved_cash_balance_is_used_says_it_is_theirs_and_warns_when_old_and_a_figure_in_the_question_wins(client):
+    t = _make_tenant("cashsaved"); _, _, owner = register(client, t, "owner")
+    db = SessionLocal()
+    try:
+        seed(db, t)
+        assert client.patch("/api/tenants/me", json={"cash_balance": 8000.5}, headers=bearer(owner)).status_code == 200
+        r = answer_question(db, t, "how long will my cash last")
+        assert r["evidence"]["balance"] == 8000.5 and "the balance you saved today" in r["answer"] and "out of date" not in r["answer"]
+        assert answer_question(db, t, "how long will my cash last, I have 5k")["evidence"]["balance"] == 5000.0         # what they type now wins
+        tenant = db.get(__import__("app.models.core", fromlist=["Tenant"]).Tenant, t)
+        tenant.cash_balance_at = dt.datetime.utcnow() - dt.timedelta(days=20)
+        db.commit()
+        old = answer_question(db, t, "how long will my cash last")
+        assert "20 days ago" in old["answer"] and "out of date" in old["answer"]
+    finally:
+        db.close()
+
+
+def test_the_cash_balance_is_set_cleared_and_checked_by_the_owner_only(client):
+    t = _make_tenant("cashset"); _, _, owner = register(client, t, "owner")
+    assert client.get("/api/tenants/me", headers=bearer(owner)).json()["cash_balance"] is None
+    ok = client.patch("/api/tenants/me", json={"cash_balance": 1234.567}, headers=bearer(owner)).json()
+    assert ok["cash_balance"] == 1234.57 and ok["cash_balance_at"]
+    assert client.patch("/api/tenants/me", json={"area": "Meru"}, headers=bearer(owner)).json()["cash_balance"] == 1234.57      # other settings leave it alone
+    for bad in (1e14, "abc"):
+        assert client.patch("/api/tenants/me", json={"cash_balance": bad}, headers=bearer(owner)).status_code in (400, 422)
+    gone = client.patch("/api/tenants/me", json={"cash_balance": None}, headers=bearer(owner)).json()
+    assert gone["cash_balance"] is None and gone["cash_balance_at"] is None
+    _, _, other = register(client, t, "staff")
+    assert client.patch("/api/tenants/me", json={"cash_balance": 5}, headers=bearer(other)).status_code == 403

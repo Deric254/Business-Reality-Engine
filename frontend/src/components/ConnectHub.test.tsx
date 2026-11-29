@@ -51,7 +51,7 @@ describe("Connect hub", () => {
   });
 
   it("starts the software path directly when asked to (the 'Show me the steps' button)", async () => {
-    api.list.mockResolvedValue([{ system: "smepro", label: "smePro", what: "x", connected: true, connector_id: "c1", state: "waiting", detail: null, checking: false, paused: false, download_url: null, status: {}, last_pass: null }]);
+    api.list.mockResolvedValue([{ system: "smepro", key: "smepro", label: "smePro", what: "x", connected: true, connector_id: "c1", state: "waiting", detail: null, checking: false, paused: false, download_url: null, status: {}, last_pass: null }]);
     renderHub({ startSystem: "smepro" });
     expect(await screen.findByRole("heading", { name: "Connect smePro" })).toBeInTheDocument();
   });

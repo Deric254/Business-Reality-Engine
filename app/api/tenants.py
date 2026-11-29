@@ -1,3 +1,5 @@
+import math
+from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, ConfigDict
@@ -5,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.auth_users import decode_token, ensure_active
+from app.core.clock import utcnow
 from app.models.core import Tenant
 
 router = APIRouter()
@@ -39,6 +42,8 @@ class TenantSettings(BaseModel):
     language: str = "en"
     area: Optional[str] = None
     share_alerts_with_advisor: bool = False
+    cash_balance: Optional[float] = None          # what the owner said they have in hand ...
+    cash_balance_at: Optional[datetime] = None    # ... and when they said it
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -51,6 +56,7 @@ class TenantSettingsUpdate(BaseModel):
     language: Optional[str] = None
     area: Optional[str] = None
     share_alerts_with_advisor: Optional[bool] = None
+    cash_balance: Optional[float] = None          # null clears it
 
 
 def _me(authorization: Optional[str], need_owner: bool = False):
@@ -91,6 +97,11 @@ def update_my_tenant(payload: TenantSettingsUpdate, db: Session = Depends(get_db
         data["area"] = (data["area"] or "").strip() or None
         if data["area"] and len(data["area"]) > 100:
             raise HTTPException(400, "area must be 100 characters or fewer")
+    if "cash_balance" in data:
+        v = data.pop("cash_balance")
+        if v is not None and not (math.isfinite(v) and abs(v) < 1e13):
+            raise HTTPException(400, "cash_balance must be a number")
+        t.cash_balance, t.cash_balance_at = (None, None) if v is None else (round(v, 2), utcnow())
     for k, v in data.items():
         setattr(t, k, v.strip() if k == "name" else v)
     db.commit(); db.refresh(t)

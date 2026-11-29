@@ -112,21 +112,8 @@ def validate_profile(p: dict) -> None:
         seen.add(s["key"])
         if not re.match(r"^\s*(select|with)\b", s["sql"], re.I):
             raise ValueError(f"stream {s['key']}: only SELECT is allowed")
-        if _more_than_one_statement(s["sql"]):
+        if dbconn.more_than_one_statement(s["sql"]):
             raise ValueError(f"stream {s['key']}: only one statement is allowed")
-
-
-def _more_than_one_statement(sql: str) -> bool:
-    """A semicolon outside quotes ends a statement; anything after it would be a second one (server drivers run them all)."""
-    quote = None
-    for i, ch in enumerate(sql):
-        if quote:
-            quote = None if (ch == quote or (quote == "[" and ch == "]")) else quote
-        elif ch in "'\"`[":
-            quote = ch
-        elif ch == ";":
-            return bool(sql[i + 1:].strip())
-    return False
 
 
 def materialize(profile: dict, spec: dict | None = None) -> dict:
@@ -1115,14 +1102,15 @@ class SystemRunner:
 
 def decode_codes(code: str) -> list[dict]:
     """A connection code from the app. 'bre1.' + base64url(JSON {u: engine address, c: connector id, t: token, s: system}) for one
-    system, 'bre2.' + base64url(JSON {u, e: [{c, t, s}, ...]}) for several at once. Always returns one dict per system."""
+    system, 'bre2.' + base64url(JSON {u, e: [{c, t, s}, ...]}) for several at once. Always returns one dict per system. An entry may also carry
+    `n`, the name the owner knows it by (a business can have several systems of its own)."""
     code = code.strip()
     if not code.startswith(("bre1.", "bre2.")):
         raise ValueError("That is not a connection code from the app (it should start with bre1. or bre2.)")
     try:
         d = json.loads(base64.urlsafe_b64decode(code[5:] + "=" * (-len(code[5:]) % 4)))
         entries = d["e"] if code.startswith("bre2.") else [d]
-        out = [{"base_url": d["u"], "connector_id": e["c"], "token": e["t"], "system": e["s"]} for e in entries]
+        out = [{"base_url": d["u"], "connector_id": e["c"], "token": e["t"], "system": e["s"], **({"name": e["n"]} if "n" in e else {})} for e in entries]
         assert out and all(isinstance(v, str) and v for o in out for v in o.values())
         return out
     except Exception:
@@ -1140,9 +1128,10 @@ def add_system(cfg: dict, code: str, profiles: dict) -> dict:
     if len({d["base_url"].rstrip("/") for d in found}) > 1:
         raise ValueError("The connection code is damaged. Copy it again from the app, all of it.")
     cfg["base_url"] = found[0]["base_url"]
-    added = {d["system"] for d in found}
-    systems = [s for s in cfg.get("systems", []) if s["system"] not in added]
-    systems += [{"system": d["system"], "connector_id": d["connector_id"], "token": d["token"]} for d in found]
+    ids = {d["connector_id"] for d in found}
+    once = {d["system"] for d in found if d["system"] != "custom"}      # a known system is one connection; a business may have several of its own
+    systems = [s for s in cfg.get("systems", []) if s["connector_id"] not in ids and s["system"] not in once]
+    systems += [{"system": d["system"], "connector_id": d["connector_id"], "token": d["token"], **({"name": d["name"]} if d.get("name") else {})} for d in found]
     cfg["systems"] = systems
     return cfg
 
@@ -1156,9 +1145,9 @@ def check_report(cfg: dict, profiles: dict, homes=None) -> list[dict]:
             out.append({"system": entry["system"], "state": SCHEMA_CHANGED, "detail": "Unknown system."})
             continue
         if p["system"] == "custom" and not p["streams"]:
-            out.append({"system": p["label"], "state": NEEDS_MAPPING, "detail": "Finds the database by itself once connected; you confirm what it found in the app."})
+            out.append({"system": entry.get("name") or p["label"], "state": NEEDS_MAPPING, "detail": "Finds the database by itself once connected; you confirm what it found in the app."})
             continue
-        r = {"system": p["label"], "state": CONNECTED, "detail": ""}
+        r = {"system": entry.get("name") or p["label"], "state": CONNECTED, "detail": ""}
         try:
             loc = locate(p, entry.get("path"), homes)
             r.update(searched=loc["searched"], candidates=loc["candidates"])

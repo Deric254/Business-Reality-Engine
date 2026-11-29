@@ -8,6 +8,7 @@ import { SecurityQuestionsForm } from "../components/SecurityQuestionsForm";
 import { getClaims } from "../api/session";
 import { AiProviders } from "../components/AiProviders";
 import { BusinessArea } from "../components/BusinessArea";
+import { CashBalance } from "../components/CashBalance";
 import { AdvisorSharing } from "../components/AdvisorSharing";
 import { localHourToUtc, localToUtc, utcHourToLocal, utcToLocal } from "../lib/zone";
 
@@ -194,6 +195,7 @@ function SettingsBody() {
         {notice && <p role="status" className="text-sm text-opportunity">{notice}</p>}
 
         {tenant && isOwner && <BusinessArea />}
+        {tenant && isOwner && <CashBalance />}
 
         {tenant && isOwner && <AdvisorSharing />}
 

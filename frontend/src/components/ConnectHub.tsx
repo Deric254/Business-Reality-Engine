@@ -11,11 +11,11 @@ const CHOICES: { id: Exclude<Mode, "pick">; title: string; blurb: string }[] = [
   { id: "software", title: "My business software", blurb: "smePro, Imara or Pharmacy ERP on your computer." },
   { id: "mpesa", title: "M-Pesa payments", blurb: "See every customer payment as it happens." },
   { id: "file", title: "A spreadsheet or file", blurb: "Excel, CSV, Google Sheets or an M-Pesa statement." },
-  { id: "shop", title: "My online shop", blurb: "WooCommerce or Shopify." },
+  { id: "shop", title: "My online shop", blurb: "WooCommerce, Shopify or SokoFiti." },
   { id: "more", title: "Something else", blurb: "Other systems, a web link, email or a shared folder." },
 ];
 const FILE: Kind[] = ["file", "sheets"];
-const SHOP: Kind[] = ["woo", "shopify"];
+const SHOP: Kind[] = ["woo", "shopify", "sokofiti"];
 const MORE: Kind[] = ["link", "webhook", "database", "sftp", "email", "folder", "agent"];
 
 /** The one place to connect something. Five plain choices; each opens a short guided path. Nothing technical is shown until

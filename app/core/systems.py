@@ -222,7 +222,7 @@ def summary(db: Session, connector: Connector, now: Optional[datetime] = None) -
     cfg = SYSTEMS.get((connector.config or {}).get("system"), {})
     checking = bool(row and row.check_requested_at and (row.check_done_at is None or row.check_done_at < row.check_requested_at)
                     and (now - row.check_requested_at).total_seconds() < 90)
-    out = {"connector_id": connector.id, "system": (connector.config or {}).get("system"), "label": cfg.get("label", connector.name), "what": cfg.get("what"),
+    out = {"connector_id": connector.id, "system": (connector.config or {}).get("system"), "label": connector.name if (connector.config or {}).get("system") == "custom" else cfg.get("label", connector.name), "what": cfg.get("what"),
            "state": state, "headline": STATE_TEXT.get(state, state), "detail": row.detail if row and state == row.state else None,
            "notice": row.notice if row else None, "is_active": connector.is_active, "paused": bool((row.commands or {}).get("paused")) if row else False,
            "checking": checking, "last_seen_at": row.last_seen_at if row else None, "last_synced_at": row.last_synced_at if row else None,
@@ -266,7 +266,7 @@ def detect_system_links(db: Session, tenant_id: str, now: Optional[datetime] = N
             continue
         hours = (now - down_since).total_seconds() / 3600
         reason = STATE_TEXT.get(state, state)
-        label = SYSTEMS.get((c.config or {}).get("system"), {}).get("label", c.name)
+        label = c.name if (c.config or {}).get("system") == "custom" else SYSTEMS.get((c.config or {}).get("system"), {}).get("label", c.name)
         a = _upsert(
             db, tenant_id, key, now,
             {"connector_id": c.id, "connector": c.name, "state": state, "down_since": down_since.isoformat(), "last_seen_at": row.last_seen_at.isoformat()},

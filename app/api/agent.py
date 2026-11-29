@@ -154,26 +154,38 @@ def _public_url(request: Request) -> str:
     return base
 
 
-def _code(base: str, issued: list[tuple[str, str, str]]) -> str:
-    """One code for one or several systems. `issued` is (connector id, token, system) per system. A single system keeps the
+def _entry(cid: str, token: str, system: str, name: str) -> dict:
+    """What the agent is told about one system. A system of the owner's own also carries the name they know it by."""
+    return {"c": cid, "t": token, "s": system, **({"n": name} if system == "custom" else {})}
+
+
+def _code(base: str, issued: list[tuple[str, str, str, str]]) -> str:
+    """One code for one or several systems. `issued` is (connector id, token, system, name) per system. A single system keeps the
     original 'bre1' form (agents already out there read it); several share one 'bre2' code, so the owner pastes once."""
     if len(issued) == 1:
-        cid, token, system = issued[0]
-        raw, prefix = {"u": base, "c": cid, "t": token, "s": system}, "bre1."
+        raw, prefix = {"u": base, **_entry(*issued[0])}, "bre1."
     else:
-        raw, prefix = {"u": base, "e": [{"c": c, "t": t, "s": s} for c, t, s in issued]}, "bre2."
+        raw, prefix = {"u": base, "e": [_entry(*i) for i in issued]}, "bre2."
     return prefix + base64.urlsafe_b64encode(json.dumps(raw, separators=(",", ":")).encode()).decode().rstrip("=")
 
 
 @router.get("/")
 def list_systems(tenant_id: str, db: Session = Depends(get_db), authorization: Optional[str] = Header(default=None)):
-    """The three systems, each connected or not, with the live state of its link."""
+    """The systems, each connected or not, with the live state of its link. `key` names one row: the system, except that a business may have
+    several systems of its own (`custom`, `custom:<id>` for the later ones) and, once it has one, a row `custom:new` to add another."""
     authorize_tenant(authorization, tenant_id)
-    have = {(c.config or {}).get("system"): c for c in db.query(Connector).filter(Connector.tenant_id == tenant_id, Connector.connector_type == "system")}
+    mine = db.query(Connector).filter(Connector.tenant_id == tenant_id, Connector.connector_type == "system").order_by(Connector.created_at, Connector.id).all()
     now = utcnow()
     download, ready = agent_download()                        # where the one-file Windows agent can be downloaded (found by itself)
-    return [{"system": key, "label": meta["label"], "what": meta["what"], "connected": key in have, "download_url": download, "download_ready": ready,
-             **(systems.summary(db, have[key], now) if key in have else {})} for key, meta in systems.SYSTEMS.items()]
+    out = []
+    for key, meta in systems.SYSTEMS.items():
+        have = [c for c in mine if (c.config or {}).get("system") == key]
+        base = {"system": key, "what": meta["what"], "download_url": download, "download_ready": ready}
+        for i, c in enumerate(have):
+            out.append({**base, "key": key if i == 0 else f"{key}:{c.id}", "label": meta["label"], "connected": True, **systems.summary(db, c, now)})
+        if not have or key == "custom":
+            out.append({**base, "key": key if not have else f"{key}:new", "label": meta["label"] if not have else "Another system of your own", "connected": False})
+    return out
 
 
 class ConnectIn(BaseModel):
@@ -182,13 +194,26 @@ class ConnectIn(BaseModel):
     systems: Optional[list[str]] = None      # ... several at once: one code connects them all
 
 
-def _issue(db: Session, tenant_id: str, system: str) -> tuple[Connector, str]:
+def _split(wanted: str) -> tuple[str, Optional[str]]:
+    """'imara' -> the system; 'custom:new' -> one more system of the owner's own; 'custom:<connector id>' -> a fresh code for that one."""
+    system, _, which = wanted.partition(":")
+    return system, which or None
+
+
+def _issue(db: Session, tenant_id: str, system: str, which: Optional[str] = None) -> tuple[Connector, str]:
     """Adds the system, or replaces the code of one already added (the old code stops working at once)."""
     raw, token_hash = generate_webhook_token()
-    c = next((x for x in db.query(Connector).filter(Connector.tenant_id == tenant_id, Connector.connector_type == "system")
-              if (x.config or {}).get("system") == system), None)
+    have = [x for x in db.query(Connector).filter(Connector.tenant_id == tenant_id, Connector.connector_type == "system").order_by(Connector.created_at, Connector.id)
+            if (x.config or {}).get("system") == system]
+    if which and which != "new":
+        c = next((x for x in have if x.id == which), None)
+        if c is None:
+            raise HTTPException(404, "Connector not found")
+    else:
+        c = None if which == "new" else (have[0] if have else None)
     if c is None:
-        c = Connector(tenant_id=tenant_id, name=systems.SYSTEMS[system]["label"], connector_type="system", expected_frequency="realtime",
+        label = systems.SYSTEMS[system]["label"]
+        c = Connector(tenant_id=tenant_id, name=label if not have else f"{label} ({len(have) + 1})", connector_type="system", expected_frequency="realtime",
                       config={"system": system, "webhook_token_hash": token_hash})
         db.add(c)
     else:
@@ -204,15 +229,16 @@ def connect(payload: ConnectIn, request: Request, db: Session = Depends(get_db),
     wanted = list(dict.fromkeys(payload.systems or ([payload.system] if payload.system else [])))
     if not wanted:
         raise HTTPException(400, "Say which system to connect")
-    if any(w not in systems.SYSTEMS for w in wanted):
+    parsed = [_split(w) for w in wanted]
+    if any(s not in systems.SYSTEMS or (which and s != "custom") for s, which in parsed):
         raise HTTPException(400, f"system must be one of {sorted(systems.SYSTEMS)}")
-    issued = [(*_issue(db, payload.tenant_id, w), w) for w in wanted]
+    issued = [(*_issue(db, payload.tenant_id, s, which), s) for s, which in parsed]
     db.commit()
-    for c, _, w in issued:
+    for c, _, s in issued:
         db.refresh(c)
-        audit.record(db, "connector.create", request=request, tenant_id=payload.tenant_id, actor_user_id=me.user_id, target=c.id, detail={"type": "system", "system": w})
+        audit.record(db, "connector.create", request=request, tenant_id=payload.tenant_id, actor_user_id=me.user_id, target=c.id, detail={"type": "system", "system": s})
     return {"connector_id": issued[0][0].id, "connector_ids": [c.id for c, _, _ in issued],
-            "code": _code(_public_url(request), [(c.id, raw, w) for c, raw, w in issued])}
+            "code": _code(_public_url(request), [(c.id, raw, s, c.name) for c, raw, s in issued])}
 
 
 @router.post("/{connector_id}/check")
