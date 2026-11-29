@@ -39,8 +39,6 @@ def kind(request):
         admin.execute("GRANT SELECT ON SCHEMA::dbo TO reader")
         admin.execute("ALTER ROLE db_datawriter ADD MEMBER writer")
         admin.execute("GRANT SELECT ON SCHEMA::dbo TO writer")
-    else:
-        admin.execute("FLUSH PRIVILEGES")
     admin.close()
     return k
 
@@ -138,6 +136,8 @@ def test_dialects_quote_and_limit_the_way_each_database_expects():
     assert D.DIALECTS["mssql"].quote("a]b") == "[a]]b]"
     assert D.DIALECTS["mssql"].limited("x", "[t]", 5, "a > 1") == "SELECT TOP 5 x FROM [t] WHERE a > 1"
     assert D.DIALECTS["postgres"].limited("x", '"t"', 5) == 'SELECT x FROM "t" LIMIT 5'
+    assert D.DIALECTS["mssql"].limited("[x]", "[t]", 5, distinct=True) == "SELECT DISTINCT TOP 5 [x] FROM [t]"
+    assert D.DIALECTS["mysql"].limited("`x`", "`t`", 5, distinct=True) == "SELECT DISTINCT `x` FROM `t` LIMIT 5"
     assert D.DIALECTS["mssql"].table("dbo", "Sales") == "[dbo].[Sales]"
     assert D.dialect_for({"kind": "odbc", "connection_string": "Driver={Microsoft Access Driver (*.mdb)};DBQ=x.mdb"}).name == "access"
     assert D.convert_placeholders("a = ? AND b LIKE '%?%'", "format") == "a = %s AND b LIKE '%%?%%'"

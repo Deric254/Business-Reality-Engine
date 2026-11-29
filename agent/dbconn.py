@@ -73,9 +73,10 @@ class Dialect:
     def text(self, expr: str) -> str:
         return f"CAST({expr} AS {self.text_type})"
 
-    def limited(self, columns: str, source: str, n: int, where: str = "") -> str:
+    def limited(self, columns: str, source: str, n: int, where: str = "", distinct: bool = False) -> str:
         w = f" WHERE {where}" if where else ""
-        return f"SELECT TOP {n} {columns} FROM {source}{w}" if self.top else f"SELECT {columns} FROM {source}{w} LIMIT {n}"
+        d = "DISTINCT " if distinct else ""                                   # T-SQL wants DISTINCT before TOP
+        return f"SELECT {d}TOP {n} {columns} FROM {source}{w}" if self.top else f"SELECT {d}{columns} FROM {source}{w} LIMIT {n}"
 
 
 SQLITE = Dialect("sqlite", '"', '"', "TEXT", False)
@@ -163,7 +164,7 @@ def _classify(spec: dict, e: Exception) -> DbProblem:
         return DbProblem("missing", f"The server answered, but the database '{spec.get('database', '')}' does not exist, or this user is not allowed to use it. Check the name and the user's rights.")
     if any(w in low for w in ("password", "authentication", "login failed", "access denied", "role", "28p01", "1045")):
         return DbProblem("login", "The database refused the user name or password. Check them, and that this user may connect from this computer.")
-    if any(w in low for w in ("timed out", "timeout", "refused", "unreachable", "name or service", "getaddrinfo", "no route", "could not connect", "can't connect", "network", "reset")):
+    if isinstance(e, OSError) or any(w in low for w in ("timed out", "timeout", "refused", "unreachable", "name or service", "getaddrinfo", "no route", "could not connect", "can't connect", "network", "reset")):
         return DbProblem("unreachable", f"Could not reach {host}. Is it switched on, is the address and port right, and does its firewall allow this computer?")
     return DbProblem("unreadable", f"The database could not be opened ({type(e).__name__}: {msg[:160]}).")
 
@@ -372,7 +373,7 @@ def _sample(c: Conn, schema, name, cols, samples, chars) -> None:
     for col in cols:
         q = d.quote(col["name"])
         try:
-            col["samples"] = [str(r[0])[:chars] for r in c.execute(d.limited(f"DISTINCT {q}", d.table(schema, name), int(samples), f"{q} IS NOT NULL")).fetchall()]
+            col["samples"] = [str(r[0])[:chars] for r in c.execute(d.limited(q, d.table(schema, name), int(samples), f"{q} IS NOT NULL", distinct=True)).fetchall()]
         except Exception:
             col["samples"] = []
 
