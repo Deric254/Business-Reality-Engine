@@ -37,6 +37,13 @@ def mssql():
     cur.execute("IF DB_ID('duka') IS NULL CREATE DATABASE duka")
     for login, pw in (("reader", "pw1"), ("writer", "pw2")):
         cur.execute(f"IF SUSER_ID('{login}') IS NULL CREATE LOGIN {login} WITH PASSWORD = '{pw}', CHECK_POLICY = OFF, DEFAULT_DATABASE = duka")
+    # A login can only open a database it has a user in; tests that run before test_dbconn.py's fixture need these already.
+    d = pytds.connect(server=MSSQL[0], port=MSSQL[1], user=MSSQL[2], password=MSSQL[3], database="duka", autocommit=True)
+    cur = d.cursor()
+    for user in ("reader", "writer"):
+        cur.execute(f"IF USER_ID('{user}') IS NULL CREATE USER {user} FOR LOGIN {user}")
+    cur.execute("GRANT SELECT ON SCHEMA::dbo TO reader")
+    cur.execute("ALTER ROLE db_datawriter ADD MEMBER writer")
 
 
 if __name__ == "__main__":
