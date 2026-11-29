@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.13", cache: pip}
-      - run: pip install -r requirements.txt pytest httpx aiosmtpd pypdf pip-audit ruff sqlglot pg8000 pymysql python-tds
+      - run: pip install -r requirements.txt pytest httpx aiosmtpd pypdf pip-audit ruff sqlglot pg8000 pymysql python-tds sqlcipher3-wheels==0.5.7
       - name: Logins for the live connection tests
         run: for k in postgres mysql mssql; do python scripts/ci_test_logins.py $k; done
       - run: alembic upgrade head
