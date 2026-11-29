@@ -314,7 +314,7 @@ export function DataTable({ head, rows, numeric = [] }: { head: string[]; rows: 
 }
 
 /** A chart panel: title, a one-line reading of it, and a switch to the same figures as a table. */
-export function ChartCard({ title, sub, children, table, className = "" }: { title: string; sub?: string; children: ReactNode; table?: { head: string[]; rows: (string | number)[][]; numeric?: number[] }; className?: string }) {
+export function ChartCard({ title, sub, note, children, table, className = "" }: { title: string; sub?: string; note?: string; children: ReactNode; table?: { head: string[]; rows: (string | number)[][]; numeric?: number[] }; className?: string }) {
   const [view, setView] = useState<"chart" | "table">("chart");
   return (
     <section className={`bg-panel border border-border rounded-xl p-5 break-inside-avoid min-w-0 ${className}`}>
@@ -330,6 +330,12 @@ export function ChartCard({ title, sub, children, table, className = "" }: { tit
         )}
       </div>
       {view === "chart" || !table ? children : <DataTable {...table} />}
+      {note && (
+        <details className="mt-3 text-xs text-ink-muted">
+          <summary className="inline-block cursor-pointer font-medium text-info py-1">How this is worked out</summary>
+          <p className="mt-1 max-w-prose">{note}</p>
+        </details>
+      )}
     </section>
   );
 }

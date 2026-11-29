@@ -80,6 +80,16 @@ body {
 
 input, select, textarea { font: inherit; }
 input:focus, select:focus, textarea:focus { border-color: var(--color-info); outline: 2px solid color-mix(in srgb, var(--color-info) 25%, transparent); outline-offset: 0; }
+@layer base {
+  /* Anything that can be clicked says so: a hand cursor, a quick colour change, a small press. A disabled control says it is not available. */
+  button:not(:disabled), [role="button"], summary, select:not(:disabled), label:has(> input[type="checkbox"]:not(:disabled)), label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
+  button:disabled, select:disabled { cursor: not-allowed; }
+  button, summary, a { transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease, transform 0.08s ease; }
+  button:not(:disabled):active, summary:active { transform: translateY(1px); }
+  summary { list-style-position: inside; border-radius: 0.375rem; }
+  summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+  input[type="checkbox"], input[type="radio"] { cursor: pointer; }
+}
 :focus-visible { outline: 2px solid var(--color-info); outline-offset: 2px; }
 
 @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }

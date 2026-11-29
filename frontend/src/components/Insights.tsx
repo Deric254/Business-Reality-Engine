@@ -21,15 +21,15 @@ export function Insights({ tenantId, currency }: { tenantId: string; currency: s
   }, [tenantId]);
   if (items.length === 0 && past.length === 0) return null;
   return (
-    <Section collapsible bare defaultOpen title="What your records show" badge={items.length ? `${items.length} ${items.length === 1 ? "finding" : "findings"}` : undefined}>
-      {items.map((f, idx) => (
+    <Section collapsible bare title="What your records show" badge={items.length ? `${items.length} ${items.length === 1 ? "finding" : "findings"}` : undefined}>
+      {items.map((f) => (
         <Card key={f.kind} accent={COLOUR[f.severity]} className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-semibold">{f.title}</h3>
             {(f.cost ?? f.gain) && <span className="text-sm font-medium">{f.gain ? "+" : ""}{currency} {Math.round((f.cost ?? f.gain)!.amount).toLocaleString("en-US")} <span className="text-ink-muted font-normal">{(f.cost ?? f.gain)!.basis}</span></span>}
           </div>
           <p>{f.what}</p>
-          <details open={idx === 0} className="space-y-3">
+          <details className="space-y-3">
             <summary className="cursor-pointer text-sm font-medium text-info py-1 max-lg:py-2.5">Why, the numbers and what to do</summary>
             <div className="space-y-3 mt-2">
           <p className="text-sm text-ink-muted"><strong className="text-ink-text">Why: </strong>{f.why}</p>

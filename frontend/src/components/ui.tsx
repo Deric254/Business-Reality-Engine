@@ -18,7 +18,7 @@ type SectionProps = {
 
 const Chevron = ({ open }: { open: boolean }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-    className={`shrink-0 text-ink-muted transition-transform ${open ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
+    className={`shrink-0 text-ink-muted group-hover:text-ink-text transition-transform ${open ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
 );
 
 export function Section({ title, hint, children, action, collapsible = false, defaultOpen = false, badge, bare = false, id }: SectionProps) {
@@ -58,7 +58,7 @@ export function Section({ title, hint, children, action, collapsible = false, de
     <section ref={box} id={id} className={bare ? "" : "bg-panel border border-border rounded-xl"}>
       <h2>
         <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}
-          className={`w-full flex items-center gap-3 text-left rounded-xl transition-colors max-lg:min-h-12 ${bare ? "py-2 hover:bg-panel-raised -mx-2 px-2" : "px-4 sm:px-5 py-4 max-lg:min-h-14 hover:bg-panel-raised"}`}>
+          className={`group w-full flex items-center gap-3 text-left rounded-xl transition-colors max-lg:min-h-12 ${bare ? "py-2 hover:bg-panel-raised -mx-2 px-2" : "px-4 sm:px-5 py-4 max-lg:min-h-14 hover:bg-panel-raised"}`}>
           <Chevron open={open} />
           <span className="flex-1 min-w-0 text-lg font-semibold tracking-tight">{title}</span>
           {badge && <span className="text-sm font-normal text-ink-muted shrink-0">{badge}</span>}

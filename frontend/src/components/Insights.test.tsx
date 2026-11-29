@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ insights: vi.fn(), insightsHistory: vi.fn(), insightsReferences: vi.fn() }));
@@ -12,10 +13,14 @@ const FINDING = { kind: "dead_stock", title: "Stock that has stopped selling", s
 
 beforeEach(() => { vi.resetAllMocks(); api.insightsHistory.mockResolvedValue({ episodes: [] }); api.insightsReferences.mockResolvedValue({ references: {} }); });
 
+// The section starts folded; these tests look inside it, so they open it the way a person would.
+const openIt = async () => userEvent.click(await screen.findByRole("button", { name: /What your records show/ }));
+
 describe("What your records show", () => {
   it("shows what, why, the cost, the evidence rows and what to do", async () => {
     api.insights.mockResolvedValue({ findings: [FINDING] });
     render(<Insights tenantId="t1" currency="KES" />);
+    await openIt();
     expect(await screen.findByText("Stock that has stopped selling")).toBeInTheDocument();
     expect(screen.getByText("2 products have not sold in 60 days.")).toBeInTheDocument();
     expect(screen.getByText(/They stopped selling after March/)).toBeInTheDocument();
@@ -29,6 +34,7 @@ describe("What your records show", () => {
       gain: { amount: 6000, basis: "more than the 30 days before" }, fix: ["Keep the rising products in stock."], rows: [] };
     api.insights.mockResolvedValue({ findings: [FINDING], strengths: [good] });
     render(<Insights tenantId="t1" currency="KES" />);
+    await openIt();
     const titles = (await screen.findAllByRole("heading", { level: 3 })).map((h) => h.textContent);
     expect(titles).toEqual(["Stock that has stopped selling", "Sales are growing"]);
     expect(screen.getByText(/\+KES 6,000/)).toBeInTheDocument();
@@ -62,6 +68,7 @@ describe("What your records show", () => {
     api.insights.mockResolvedValue({ findings: [FINDING], strengths: [] });
     api.insightsReferences.mockResolvedValue({ references: { dead_stock: [{ title: "Clearing slow stock", url: "https://example.org/clear", source: "example.org", snippet: "Mark it down early.", fetched: "2026-11-17" }], overdue_credit: [{ title: "Not shown", url: "https://example.org/x", source: "example.org", snippet: "x", fetched: "2026-11-17" }] } });
     render(<Insights tenantId="t1" currency="KES" />);
+    await openIt();
     const link = await screen.findByRole("link", { name: "Clearing slow stock" });
     expect(link).toHaveAttribute("href", "https://example.org/clear");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -69,5 +76,14 @@ describe("What your records show", () => {
     expect(screen.getByText(/example.org, read 2026-11-17/)).toBeInTheDocument();
     expect(screen.queryByText("Not shown")).not.toBeInTheDocument();
     expect(screen.getByText(/not about your business/)).toBeInTheDocument();
+  });
+
+  it("starts folded, with only the heading and a count showing", async () => {
+    api.insights.mockResolvedValue({ findings: [FINDING] });
+    render(<Insights tenantId="t1" currency="KES" />);
+    const toggle = await screen.findByRole("button", { name: /What your records show/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("1 finding")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
   });
 });
