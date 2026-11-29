@@ -44,6 +44,7 @@ def mssql():
         cur.execute(f"IF USER_ID('{user}') IS NULL CREATE USER {user} FOR LOGIN {user}")
     cur.execute("GRANT SELECT ON SCHEMA::dbo TO reader")
     cur.execute("ALTER ROLE db_datawriter ADD MEMBER writer")
+    cur.execute("GRANT SELECT ON SCHEMA::dbo TO writer")
 
 
 if __name__ == "__main__":
