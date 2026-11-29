@@ -44,6 +44,14 @@ jobs:
       - name: No unused imports or undefined names (application and tests)
         run: ruff check app agent scripts tests
       - run: python -m pytest tests -q -W ignore
+        env: {REQUIRE_NO_SKIPS: "1"}                 # a skipped test file (a missing package or server) fails the run instead of passing silently
+      - name: Load smoke (the real server with 32 clients at once; any error fails)
+        env: {APP_SECRET: ci-smoke-secret-ci-smoke-secret-ci-smoke, ADMIN_API_KEY: ci-admin, API_KEY: ci-service, RATE_LIMIT_GENERAL_PER_MIN: "100000000", RATE_LIMIT_AUTH_PER_MIN: "100000000"}
+        run: |
+          gunicorn app.main:app -k uvicorn.workers.UvicornWorker -b 127.0.0.1:8000 --workers 1 --timeout 120 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          python scripts/ci_load_smoke.py http://127.0.0.1:8000 ci-admin ci-service 15 32
       - name: Dependency vulnerabilities
         run: pip-audit -r requirements.txt
   frontend:

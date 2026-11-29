@@ -4,7 +4,8 @@ from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.core import licensing
 from app.core.config import get_settings
@@ -109,6 +110,27 @@ async def handle_data_error(request: Request, exc: DataError):
 async def handle_integrity_error(request: Request, exc: IntegrityError):
     logger.warning(f"IntegrityError on {request.url.path}: {exc}")
     return JSONResponse(status_code=409, content={"detail": "Request conflicts with existing data"})
+
+
+def _busy():
+    # No connection was obtained, so no transaction was begun and nothing is half-done: the same call is safe to repeat.
+    return JSONResponse(status_code=503, content={"detail": "Server busy, try again shortly"}, headers={"Retry-After": "5"})
+
+
+@app.exception_handler(PoolTimeout)
+async def handle_pool_timeout(request: Request, exc: PoolTimeout):
+    # Every pooled connection stayed busy for DB_POOL_TIMEOUT seconds. Refuse now instead of letting requests queue up and time out.
+    logger.warning(f"Database pool busy on {request.url.path}: {exc}")
+    return _busy()
+
+
+@app.exception_handler(OperationalError)
+async def handle_operational_error(request: Request, exc: OperationalError):
+    # The server refusing a new connection because it is full is the same "busy" case; any other operational error stays a 500.
+    if "too many clients" in str(exc).lower():
+        logger.warning(f"Database server full on {request.url.path}: {exc}")
+        return _busy()
+    return await handle_db_error(request, exc)
 
 
 @app.exception_handler(SQLAlchemyError)

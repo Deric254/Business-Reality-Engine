@@ -90,6 +90,9 @@ class Settings:
         # under concurrent load.
         self.DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "20"))
         self.DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "20"))
+        # How long a request waits for a free database connection before it is refused with a 503 (SQLAlchemy's own default is 30 s,
+        # long enough for waiting requests to pile up and time out at the client).
+        self.DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "10"))
 
         # Section 48: auth. API_KEY is a stopgap service-level key for internal/dev use
         # (e.g. connector agents pushing data). Real per-tenant auth (JWT/OAuth2 + RBAC)

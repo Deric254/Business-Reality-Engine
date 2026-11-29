@@ -73,3 +73,21 @@ def _reset_in_memory_limiters():
     from app.core import kv
     kv._reset_for_tests()          # lockout counters / revocation entries are process-global too
     yield
+
+
+# Skips that depend on the day or on what is installed, by design; any other skip means something the tests need is missing.
+_EXPECTED_SKIPS = ("on the 1st there is no complete day", "is installed here")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """The CI sets REQUIRE_NO_SKIPS=1. A test file whose dependency is missing is skipped without any failure (a missing package once
+    silently switched off 8 test files), so there an unexpected skip fails the run. Everywhere else this does nothing."""
+    if os.environ.get("REQUIRE_NO_SKIPS") != "1":
+        return
+    tr = session.config.pluginmanager.get_plugin("terminalreporter")
+    unexpected = [r for r in (tr.stats.get("skipped", []) if tr else []) if not any(w in str(r.longrepr[-1]) for w in _EXPECTED_SKIPS)]
+    if unexpected:
+        tr.write_line(f"REQUIRE_NO_SKIPS: {len(unexpected)} unexpected skip(s), something the tests need is missing:", red=True)
+        for r in unexpected[:20]:
+            tr.write_line(f"  {r.nodeid or r.location[0]}: {r.longrepr[-1]}", red=True)
+        session.exitstatus = 1
