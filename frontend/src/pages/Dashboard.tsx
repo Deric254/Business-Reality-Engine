@@ -185,7 +185,7 @@ function OverviewBody({ tenant }: { tenant: Tenant }) {
             <Kpi busy={busy} days={days} cur={cur} label={`Profit, ${periodName(days)}`} value={kpis.profit.current} delta={kpis.profit.change_pct} goodWhen="up" />
           </div>
           {!busy && kpis && <p className="text-xs text-ink-muted -mt-3 kpi-figure">{shortDay(kpis.period.first_day, true)} to {shortDay(kpis.period.last_day, true)}, {kpis.period.includes_today ? (days === 1 ? "the day so far" : "today included; it is still in progress, so the change can read lower than it will end up") : "days on your business's clock"}.</p>}
-          {busy ? <Skeleton className="h-[260px] w-full" /> : trend && <TrendChart current={trend.current} previous={trend.previous} bucket={trend.bucket} unfinished={trend.period.includes_today} />}
+          {busy ? <Skeleton className="h-[300px] sm:h-[380px] w-full" /> : trend && <TrendChart current={trend.current} previous={trend.previous} bucket={trend.bucket} unfinished={trend.period.includes_today} />}
           {!busy && kpis.largest_contributor && kpis.profit.change_pct != null && <p className="text-sm text-ink-muted border-t border-border pt-4">Biggest effect on your profit compared with the {days} days before: <span className="font-semibold text-ink-text">{kpis.largest_contributor}</span>.</p>}
         </Card>
       )}

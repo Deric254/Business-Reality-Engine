@@ -131,7 +131,7 @@ function Body({ tenant }: { tenant: Tenant }) {
         <div>
           <h1 className="display text-3xl sm:text-4xl">Analytics</h1>
           <p className="text-ink-muted mt-1.5 max-w-prose">
-            {a ? <>{dayShort(a.period.first_day)} to {dayLong(a.period.last_day)}. {a.period.days === 1 ? "Today counts up to the latest records that passed validation." : "Days on your business's clock, ending today. Today's records are included and the day is still in progress. Records that passed validation."}</> : "Loading your figures."}
+            {a ? <>{dayShort(a.period.first_day)} to {dayLong(a.period.last_day)}. {a.period.days === 1 ? "Counts up to the latest valid records." : "Today is still in progress."}</> : "Loading your figures."}
           </p>
           <p className="hidden print:block text-sm mt-1">{tenant.name}. Prepared {new Date().toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}.</p>
         </div>
@@ -206,31 +206,31 @@ function Body({ tenant }: { tenant: Tenant }) {
           {a.insights.length > 0 && (
             <section className="bg-panel border border-border rounded-xl p-5 break-inside-avoid" aria-label="What your records say">
               <h2 className="text-xl font-semibold tracking-tight">What your records say</h2>
-              <p className="text-sm text-ink-muted mt-0.5">Each line is worked out from the figures on this page, not guessed.</p>
+              <p className="text-sm text-ink-muted mt-0.5">Worked out from the figures on this page.</p>
               <ul className="divide-y divide-border mt-2 md:columns-2 md:gap-x-10 [&>li]:break-inside-avoid">{a.insights.map((i) => <Insight key={i.title} i={i} />)}</ul>
             </section>
           )}
 
-          <ChartCard title="Sales, spending and profit by month" sub="The shape of the year. Profit is what is left after the spending you recorded. Not affected by the period buttons."
+          <ChartCard title="Sales, spending and profit by month" sub="Profit is sales minus recorded spending. Ignores the period buttons."
             table={{ head: ["Month", "Sales", "Spending", "Profit", "Margin"], numeric: [1, 2, 3, 4], rows: a.monthly.map((x) => [x.month.slice(0, 7) + (x.partial ? " (so far)" : ""), x.sales, x.spending, x.profit, x.margin_pct == null ? "—" : `${x.margin_pct.toFixed(0)}%`]) }}>
             <MonthlyChart rows={a.monthly} cur={cur} />
           </ChartCard>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ChartCard title="How much of each sale you keep" sub="Profit margin by month. A falling line means costs are growing faster than sales. Not affected by the period buttons."
+            <ChartCard title="How much of each sale you keep" sub="Profit as a share of sales. A falling line means costs are rising faster than sales."
               table={{ head: ["Month", "Margin"], numeric: [1], rows: a.monthly.map((x) => [x.month.slice(0, 7), x.margin_pct == null ? "—" : `${x.margin_pct.toFixed(1)}%`]) }}>
               <MarginChart rows={a.monthly} />
             </ChartCard>
             <ChartCard title="Where weekly sales are heading"
-              sub={a.forecast.projection.length ? `A straight-line view of your last ${a.forecast.weeks.length} complete weeks.${a.forecast.reliable ? "" : " Weekly sales swing a lot, so read the range, not the middle line."} Not affected by the period buttons.` : a.forecast.note}
+              sub={a.forecast.projection.length ? `Straight-line trend from your last ${a.forecast.weeks.length} full weeks.${a.forecast.reliable ? "" : " Sales swing a lot, so go by the range."}` : a.forecast.note}
               table={a.forecast.weeks.length ? { head: ["Week from", "Sales", "Spending", "Outlook"], numeric: [1, 2, 3], rows: [...a.forecast.weeks.map((x) => [x.week_start, x.sales, x.spending, "—"]), ...a.forecast.projection.map((p) => [p.week_start, "—", "—", `${fmtFull(p.low)} to ${fmtFull(p.high)}`])] } : undefined}>
               {a.forecast.weeks.length >= 2 ? <ForecastChart weeks={a.forecast.weeks} projection={a.forecast.projection} cur={cur} /> : <p className="text-sm text-ink-muted py-10 text-center">Needs three weeks of sales before it can draw a trend line.</p>}
-              {a.forecast.r_squared != null && <p className="text-xs text-ink-faint mt-2">How well a straight line fits: {(a.forecast.r_squared * 100).toFixed(0)}%. Weekly sales vary about {a.forecast.weekly_noise_pct?.toFixed(0)}% around their average.</p>}
+              {a.forecast.r_squared != null && <p className="text-xs text-ink-faint mt-2">Line fit: {(a.forecast.r_squared * 100).toFixed(0)}%. Weekly sales vary about {a.forecast.weekly_noise_pct?.toFixed(0)}%.</p>}
             </ChartCard>
           </div>
 
           {a.headline.gross_profit.available && (a.headline.gross_profit.best.length > 0 || a.headline.gross_profit.worst.length > 0) && (
-            <ChartCard title="Which products earn and lose money" sub="Gross profit by product: what it sold for, less what the goods cost. Only sales that carry a cost are counted, and a loss is shown below the products that earn.">
+            <ChartCard title="Which products earn and lose money" sub="Sales minus the cost of goods, by product. Only sales with a cost count. Losses are listed last.">
               <DataTable head={["Product", "Sold", "Cost", "Gross profit", "Margin"]} numeric={[1, 2, 3, 4]}
                 rows={[...a.headline.gross_profit.best, ...a.headline.gross_profit.worst].map((p) => [p.name, p.revenue, p.cost, p.profit, p.margin_pct == null ? "—" : `${p.margin_pct.toFixed(1)}%`])} />
             </ChartCard>
@@ -238,7 +238,7 @@ function Body({ tenant }: { tenant: Tenant }) {
 
           {/* Branches */}
           {a.branches.length > 0 && (
-            <ChartCard title="Branch by branch" sub="Sales and recorded spending side by side, with what each branch leaves you. Spending with no branch recorded is not counted here."
+            <ChartCard title="Branch by branch" sub="Sales, spending and profit per branch. Spending with no branch is left out."
               table={{ head: ["Branch", "Sales", "Spending", "Profit", "Margin", "Share of sales", "Sales vs before"], numeric: [1, 2, 3, 4, 5, 6], rows: a.branches.map((b) => [b.name, b.sales, b.spending, b.profit, b.margin_pct == null ? "—" : `${b.margin_pct.toFixed(0)}%`, b.share_pct == null ? "—" : `${b.share_pct.toFixed(0)}%`, b.sales_change_pct == null ? "—" : `${b.sales_change_pct.toFixed(0)}%`]) }}>
               <div className="divide-y divide-border">
                 {(() => {
@@ -264,7 +264,7 @@ function Body({ tenant }: { tenant: Tenant }) {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Products */}
-            <ChartCard title="What sells" sub={a.products.products_for_80pct ? `${a.products.products_for_80pct} of ${a.products.count} products make 80% of sales. Those are shaded teal.` : "Products by sales."}
+            <ChartCard title="What sells" sub={a.products.products_for_80pct ? `${a.products.products_for_80pct} of ${a.products.count} products make 80% of sales (shaded teal).` : "Products by sales."}
               table={{ head: ["Product", "Sales", "Share", "Running total", "vs before"], numeric: [1, 2, 3, 4], rows: a.products.top.map((p) => [p.name, p.amount, `${p.share_pct?.toFixed(1)}%`, `${p.cumulative_pct?.toFixed(0)}%`, p.change_pct == null ? "—" : `${p.change_pct.toFixed(0)}%`]) }}>
               {a.products.top.length === 0 ? <p className="text-sm text-ink-muted py-8 text-center">No product is recorded on your sales.</p> : (
                 <div>
@@ -278,7 +278,7 @@ function Body({ tenant }: { tenant: Tenant }) {
             </ChartCard>
 
             {/* Spending */}
-            <ChartCard title="Where the money goes" sub={`${m(a.spending.total)} spent. The arrow compares each category${before(days) || " with before"}.`}
+            <ChartCard title="Where the money goes" sub={`${m(a.spending.total)} spent. Arrows show the change${before(days) || " from before"}.`}
               table={{ head: ["Category", "Spent", "Share", "Period before", "Change"], numeric: [1, 2, 3, 4], rows: a.spending.categories.map((c) => [c.name, c.amount, `${c.share_pct?.toFixed(1)}%`, c.previous == null ? "—" : c.previous, c.change_pct == null ? "—" : `${c.change_pct.toFixed(0)}%`]) }}>
               {a.spending.categories.length === 0 ? <p className="text-sm text-ink-muted py-8 text-center">No spending recorded in this period.</p> : (
                 <div>
@@ -292,12 +292,12 @@ function Body({ tenant }: { tenant: Tenant }) {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ChartCard title="Which days carry the business" sub="Average sales on each weekday of the period, counting closed days as zero."
+            <ChartCard title="Which days carry the business" sub="Average sales per weekday. Closed days count as zero."
               table={{ head: ["Day", "Average sales", "Days counted"], numeric: [1, 2], rows: a.weekdays.map((d) => [d.day, d.average_sales, d.days]) }}>
               {a.weekdays.length ? <WeekdayChart rows={a.weekdays} cur={cur} /> : <p className="text-sm text-ink-muted py-8 text-center">Needs at least two weeks in the period to compare weekdays. Choose a longer period.</p>}
             </ChartCard>
 
-            <ChartCard title="Who buys" sub={a.customers.top_customer_share_pct != null ? `Your biggest named customer is ${a.customers.top_customer_share_pct.toFixed(0)}% of sales; the top five are ${a.customers.top5_share_pct?.toFixed(0)}%.` : "Customers by sales."}
+            <ChartCard title="Who buys" sub={a.customers.top_customer_share_pct != null ? `Biggest customer: ${a.customers.top_customer_share_pct.toFixed(0)}% of sales. Top five: ${a.customers.top5_share_pct?.toFixed(0)}%.` : "Customers by sales."}
               table={{ head: ["Customer", "Sales", "Orders", "Share"], numeric: [1, 2, 3], rows: a.customers.top.map((c) => [c.name + (c.generic ? " (walk-in)" : ""), c.amount, c.orders, c.share_pct == null ? "—" : `${c.share_pct.toFixed(1)}%`]) }}>
               {a.customers.top.length === 0 ? <p className="text-sm text-ink-muted py-8 text-center">No customer is recorded on your sales.</p> : (
                 <div>
@@ -309,13 +309,13 @@ function Body({ tenant }: { tenant: Tenant }) {
             </ChartCard>
           </div>
 
-          <ChartCard title="Every day, the last 26 weeks" sub="Darker days sold more. Quiet stretches and gaps in your records show up at once. Not affected by the period buttons."
+          <ChartCard title="Every day, the last 26 weeks" sub="Darker means more sales. Gaps show missing records. Ignores the period buttons."
             table={{ head: ["Day", "Sales", "Spending"], numeric: [1, 2], rows: [...a.daily].sort((x, y) => y.sales - x.sales).slice(0, 12).map((d) => [dayLong(d.date), d.sales, d.spending]) }}>
             <CalendarHeatmap daily={a.daily} lastDay={a.period.today} cur={cur} />
           </ChartCard>
 
           <p className="text-xs text-ink-faint">
-            Profit here is sales minus the spending you recorded, so stock purchases count as spending when they are paid. Records that failed validation, and duplicates of a record already counted, are left out of every figure.
+            Profit is sales minus recorded spending, so stock purchases count when paid. Invalid and duplicate records are left out.
           </p>
         </div>
       )}
