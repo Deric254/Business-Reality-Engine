@@ -170,3 +170,36 @@ def test_a_source_that_does_not_yet_equal_its_system_says_so_and_a_matching_one_
     r = _check(client, t, h)
     assert r["sources"][0]["matches_app"] is True
     assert not any("does not yet equal" in x for x in _texts(r))
+
+
+def _system_link(t, *, seen_minutes_ago, paused=False):
+    from app.core.clock import utcnow
+    from app.core.db import SessionLocal
+    from app.models.agent import AgentStatus
+    from app.models.core import Connector
+    db = SessionLocal()
+    try:
+        now = utcnow()
+        c = Connector(tenant_id=t, name="Pharmacy ERP", connector_type="system", is_active=True, config={"system": "pharmacy"},
+                      last_sync_status="success", last_sync_at=now - dt.timedelta(days=18), last_attempt_at=now - dt.timedelta(days=18))
+        db.add(c); db.flush()
+        db.add(AgentStatus(connector_id=c.id, tenant_id=t, state="connected", status={}, last_pass={}, agent={}, verify={},
+                           commands={"paused": True} if paused else {}, last_seen_at=now - dt.timedelta(minutes=seen_minutes_ago)))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_a_helper_app_that_stopped_reporting_is_named_even_though_the_last_sync_says_success(client):
+    t, h = make_owner(client, "dc11")
+    _system_link(t, seen_minutes_ago=60 * 24 * 18)
+    r = _check(client, t, h)
+    assert r["sources"][0]["status"] == "success"                       # the old label alone would have looked healthy
+    assert any("helper app last reported on" in x and "not here yet" in x for x in _texts(r, "problem"))
+
+
+def test_a_helper_app_that_is_reporting_or_paused_or_only_briefly_late_raises_nothing(client):
+    for name, kw in (("dc12", dict(seen_minutes_ago=1)), ("dc13", dict(seen_minutes_ago=60 * 24 * 18, paused=True)), ("dc14", dict(seen_minutes_ago=5))):
+        t, h = make_owner(client, name)
+        _system_link(t, **kw)
+        assert not any("helper app last reported" in x for x in _texts(_check(client, t, h))), name

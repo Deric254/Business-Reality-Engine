@@ -91,6 +91,7 @@ function OverviewBody({ tenant }: { tenant: Tenant }) {
   const [error, setError] = useState<string | null>(null);
   const [days, setDays] = useState(7);
   const [showCheck, setShowCheck] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);   // the data check starts folded when nothing is in view
 
   const latest = useRef(0);       // only the newest request may update the page (a slow answer for 30 days must not replace 90)
   // `quiet` is a refresh because the data changed: nothing dims or spins, the figures just become the new ones.
@@ -161,7 +162,13 @@ function OverviewBody({ tenant }: { tenant: Tenant }) {
 
       {noData && <GetStarted />}
 
-      {(nothingInView || showCheck) && !noData && <DataCheck tenantId={tenant.id} days={days} onShowDays={setDays} />}
+      {nothingInView && !noData && (
+        <details className="bg-panel border border-border rounded-xl px-5 py-3" open={checkOpen} onToggle={(e) => setCheckOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm font-medium py-2 lg:py-0">Why is nothing showing? See the data check</summary>
+          {checkOpen && <div className="mt-4"><DataCheck tenantId={tenant.id} days={days} onShowDays={setDays} /></div>}
+        </details>
+      )}
+      {!nothingInView && showCheck && !noData && <DataCheck tenantId={tenant.id} days={days} onShowDays={setDays} />}
 
       {!noData && <Insights tenantId={tenant.id} currency={cur} />}
 

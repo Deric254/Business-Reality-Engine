@@ -13,6 +13,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import schema, sources
+from app.core.clock import utcnow
+from app.core.systems import ALERT_AFTER, ALIVE_SECONDS, effective_state
 from app.core.tenant_time import tenant_zone
 from app.models.agent import AgentStatus
 from app.models.core import BusinessEvent as E, Connector, Tenant
@@ -47,6 +49,7 @@ def _ai_connected(db: Session, tenant_id: str) -> bool:
 def run(db: Session, tenant_id: str, period_days: int = 30, now: Optional[datetime] = None) -> dict:
     from app.core import periods
     tz = tenant_zone(db, tenant_id)
+    real_now = now or utcnow()
     per = periods.resolve(db, tenant_id, period_days, now)
     since, now = per.start, per.end
     counted = E.validation_status == "validated"
@@ -79,6 +82,13 @@ def run(db: Session, tenant_id: str, period_days: int = 30, now: Optional[dateti
                                      "It is repairing itself on the next check." if not v.get("unresolved") else "A full copy still differs. Press Sync now, and if it persists, contact support."))
         if not c.is_active:
             findings.append(_finding("warning", "It is paused, so it will not update.", c.name, "Resume it on the Data page."))
+        if c.connector_type == "system" and c.is_active:       # the last sync can still read "success" long after the helper app stopped reporting
+            link = db.get(AgentStatus, c.id)
+            if link is not None and link.last_seen_at is not None and not (link.commands or {}).get("paused") \
+                    and effective_state(link, real_now) == "offline" and real_now - (link.last_seen_at + timedelta(seconds=ALIVE_SECONDS)) >= ALERT_AFTER:
+                seen = link.last_seen_at.replace(tzinfo=timezone.utc).astimezone(tz).strftime("%d %b %Y %H:%M")
+                findings.append(_finding("problem", f"The helper app last reported on {seen}, so records made since then are not here yet.", c.name,
+                                         "Switch on the computer it runs on; the missing records are picked up automatically."))
         if c.last_sync_status == "failed":
             findings.append(_finding("problem", f"The last sync failed: {c.last_sync_error or 'no reason was recorded'}", c.name, "Fix that, then press Sync now."))
         elif c.connector_type in _PULL and c.last_attempt_at is None and not n:

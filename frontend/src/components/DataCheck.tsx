@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { businessApi, type CheckFinding, type DataCheckResult } from "../api/client";
 import { Card, btnCls, primaryCls } from "./ui";
+import { timeAgo } from "../lib/severity";
 
 const COLOUR: Record<CheckFinding["level"], string> = { problem: "#d92d20", warning: "#d4a017", info: "#3b82f6", ok: "#1f9254" };
 const ORDER: CheckFinding["level"][] = ["problem", "warning", "info", "ok"];
@@ -58,7 +59,7 @@ export function DataCheck({ tenantId, days, onShowDays }: { tenantId: string; da
                 <td className="pr-4 whitespace-nowrap">{money(s.sales)}</td><td className="pr-4 whitespace-nowrap">{money(s.expenses)}</td><td className="pr-4 whitespace-nowrap">{money(s.refunds)}</td>
                 <td className="pr-4">{s.matches_app === null ? "n/a" : s.matches_app ? "Yes" : "Not yet"}</td>
                 <td className="pr-4 whitespace-nowrap">{s.first_record ? `${s.first_record} to ${s.last_record}` : "none"}</td>
-                <td>{s.status ?? "never"}</td>
+                <td className="whitespace-nowrap">{s.status ?? "never"}{s.last_checked ? `, ${timeAgo(s.last_checked)}` : ""}</td>
               </tr>))}
             </tbody>
           </table>
