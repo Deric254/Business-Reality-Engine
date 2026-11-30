@@ -1,0 +1,51 @@
+name: Backup
+# Daily off-server copy of the database, kept as a private workflow artifact for 14 days (the same retention as scripts/backup.sh).
+# Setup: repository Settings -> Secrets and variables -> Actions -> add DATABASE_URL (your Neon connection string).
+# Optional: add BACKUP_PASSPHRASE and the file is encrypted (AES-256) before it is stored. KEEP THE REPOSITORY PRIVATE: a backup holds business data.
+# A failed run emails the repository owner by default. Run it by hand any time from the Actions tab (Run workflow).
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PG_CLIENT_VERSION: "17"        # must be at least the database server's major version; raise it if the run says "server version mismatch"
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the database address
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: test -n "$DATABASE_URL" || { echo "::error::Add the repository secret DATABASE_URL (Settings -> Secrets and variables -> Actions)."; exit 1; }
+      - name: Install a current PostgreSQL client
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q "postgresql-client-${PG_CLIENT_VERSION}"
+      - name: Dump the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_DIR: out
+        run: ./scripts/backup.sh
+      - name: Encrypt (only if BACKUP_PASSPHRASE is set)
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -n "$BACKUP_PASSPHRASE" ]; then
+            for f in out/bre-*.sql.gz; do
+              printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 -o "$f.gpg" "$f"
+              rm -- "$f"
+            done
+          fi
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bre-backup-${{ github.run_id }}
+          path: out/bre-*
+          retention-days: 14
+          if-no-files-found: error

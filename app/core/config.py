@@ -84,6 +84,10 @@ class Settings:
         # endpoint category should default to unavailable, not open.
         self.ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "")
 
+        # Optional incoming-webhook URL (Slack, Discord, Teams, ...). When set, a server error sends one short, throttled message
+        # with no business data in it (see app/core/crash.py). Empty = errors are logged only.
+        self.ERROR_WEBHOOK_URL: str = os.getenv("ERROR_WEBHOOK_URL", "")
+
         # Section 47/51 performance: DB connection pool, tunable per
         # deployment. Defaults are conservative-but-real, not SQLAlchemy's
         # bare defaults (5+10) — see app/core/db.py for why this matters

@@ -13,7 +13,13 @@
 - Logs: structured to stdout; `docker compose logs -f api`.
 - Audit trail: `/api/audit` (owner) records sign-ins, changes to people, channels, connectors.
 
+## Errors
+- Every response carries `X-Request-ID` and every log line carries the same id in square brackets. When someone reports a problem, ask for the id (a server error also shows it in the response body as `request_id`) and search the log for it.
+- Set `ERROR_WEBHOOK_URL` to an incoming-webhook URL (Slack, Discord, Teams, Mattermost) and a server error sends one short message: request id, method, path, kind of error. Never the error text, which can hold business data. The same failure repeats at most once every 5 minutes.
+
 ## Backups (do this before you need it)
+- Automatic, off the server: `.github/workflows/backup.yml` dumps the database every day at 02:17 UTC and keeps it as a private workflow artifact for 14 days. Setup: add the repository secret `DATABASE_URL`; optionally `BACKUP_PASSPHRASE` to encrypt each file (AES-256). Keep the repository private. Run it once by hand (Actions > Backup > Run workflow) to confirm it works; a failed run emails the repository owner. If a run reports a server version mismatch, raise `PG_CLIENT_VERSION` in the workflow.
+- To restore an encrypted one: download the artifact, then `gpg --batch --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" -d bre-....sql.gz.gpg > bre.sql.gz` and use the restore step below.
 - Database: `BACKUP_DIR=/var/backups/bre DATABASE_URL=... ./scripts/backup.sh` from cron daily (keeps 14). Copy the files off the machine.
 - Also back up `CONNECTOR_FILE_ROOT` (shared-folder files) and your `.env`. **Losing `CONNECTOR_ENCRYPTION_KEY` makes stored connector passwords unreadable**; losing `JWT_SECRET_KEY` only signs everyone out.
 - Restore into an empty database: `createdb bre_restored && DATABASE_URL=postgresql://.../bre_restored ./scripts/restore.sh backups/bre-....sql.gz && alembic upgrade head`. The script refuses a non-empty target. Rehearse this quarterly; a restore verified at authoring time reproduced identical row counts.

@@ -47,6 +47,7 @@ Render's free plan blocks outbound ports 25, 465 and 587, so a default SMTP setu
 | `APP_SECRET` | Master secret; JWT, API and connector-encryption keys derive from it |
 | `ADMIN_API_KEY` | Setup key for creating the first business; never derived |
 | `SMTP_*` / `APP_BASE_URL` | Optional: outgoing email for password resets, invitations and alerts (see section 5) |
+| `ERROR_WEBHOOK_URL` | Optional: Slack/Discord/Teams incoming-webhook URL for server-error alerts (no business data in the message) |
 | `KEEPALIVE_MINUTES` / `KEEPALIVE_URL` | Self-ping interval / target (defaults to the Render URL) |
 | `SERVE_FRONTEND` / `FRONTEND_DIST` | Serve the built web app from the API (on in the Docker image) |
 | `WEB_CONCURRENCY` | Workers; keep 1 on the free plan |

@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from app.core import licensing
+from app.core import crash, licensing, request_id
 from app.core.config import get_settings
 from app.core.auth import require_admin_key
 from app.core.scheduler import start_scheduler, stop_scheduler
@@ -21,7 +21,8 @@ from app.api import health, connectors, events, alerts, entities, detection, cov
 # Only logger.error()/warning() calls were ever visible before this;
 # caught while trying to confirm the scheduler actually started and
 # seeing nothing in the log despite the code running correctly.
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+request_id.install_log_field()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] [%(request_id)s] %(message)s")
 
 logger = logging.getLogger("business_reality_engine")
 settings = get_settings()
@@ -69,8 +70,11 @@ async def security_headers(request: Request, call_next):
     """Defence-in-depth headers on every response. The API serves JSON only, so the CSP forbids everything
     (the interactive docs pages need their own scripts and are exempted); credentials-bearing responses are never cached."""
     licensing.request_scope.set((request.method, request.url.path))      # lets the licence check tell a read from a write
+    rid = request_id.new_id(request.headers.get(request_id.HEADER))
+    request_id.current.set(rid)
     response = await call_next(request)
     h = response.headers
+    h[request_id.HEADER] = rid
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "no-referrer")
@@ -137,7 +141,11 @@ async def handle_operational_error(request: Request, exc: OperationalError):
 async def handle_db_error(request: Request, exc: SQLAlchemyError):
     # Catch-all for anything else DB-related — never leak internals (Section 48).
     logger.error(f"Unhandled DB error on {request.url.path}: {exc}")
+    crash.notify(request, exc)
     return JSONResponse(status_code=500, content={"detail": "Internal error"})
+
+
+app.add_exception_handler(Exception, crash.handle_unexpected)       # anything no handler above claimed: still a clean answer with the request id
 
 # Auth model: user-facing routers enforce a per-tenant JWT inside each
 # handler (authorize_tenant). The shared service key is accepted ONLY by
